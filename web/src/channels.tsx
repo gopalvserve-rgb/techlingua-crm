@@ -52,6 +52,9 @@ export interface ChannelEvent {
   signature_ok?: boolean | null; created_at: string;
 }
 
+/** A blank line inside a confirm-dialog message. */
+const NL2 = '\n\n';
+
 const STATUS_BADGE: Record<string, [string, string]> = {
   connected: ['Connected', 'b-green'],
   not_configured: ['Not configured', 'b-amber'],
@@ -198,8 +201,8 @@ function FacebookConnect({ channelId, onDone }: { channelId: number | null; onDo
 
 /* ------------------------------------------------------------------ modal --- */
 
-function ConfigureModal({ spec, channel, onClose, onSaved }: {
-  spec: ProviderSpec; channel: Channel | null; onClose: () => void; onSaved: () => void;
+function ConfigureModal({ spec, channel, canManage, onClose, onSaved }: {
+  spec: ProviderSpec; channel: Channel | null; canManage: boolean; onClose: () => void; onSaved: () => void;
 }) {
   const ref = useRef_();
   // DEF-INT-02: after a create we keep the drawer open in "editing" mode so the
@@ -218,6 +221,7 @@ function ConfigureModal({ spec, channel, onClose, onSaved }: {
   const [creds, setCreds] = useState<{ verify_token?: string; google_key?: string; webhook_key?: string }>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [rotating, setRotating] = useState(false);
 
   // The read-back credentials (Meta verify token / Google key / push webhook key) live
   // behind their own channel.manage endpoint. DEF-INT-02: the push `webhook_key` is now
@@ -254,6 +258,24 @@ function ConfigureModal({ spec, channel, onClose, onSaved }: {
         setSecrets({}); setCur(created); setJustCreated(true);
       }
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  // FB-2026-020: Re-Connect rotates the webhook URL + key, which BREAKS the source
+  // that is pushing leads until it is updated. It used to sit on the channel row next
+  // to Edit, one mis-click from killing the client's web-form push. It now lives only
+  // here, folded inside "Advanced", and still asks before it rotates anything.
+  const rotate = async () => {
+    if (!cur) return;
+    const warn = 'Re-Connect “' + cur.name + '”?' + NL2
+      + 'This changes its webhook URL and key. Leads STOP arriving until you paste the NEW URL'
+      + ' into the source (Meta / marketplace / your website) — the old URL is rejected from that moment.';
+    if (!await askConfirm(warn)) return;
+    setRotating(true);
+    try {
+      await api.post(`/channels/${cur.id}/regenerate`, {});
+      toast('Re-connected — URL & key rotated. Copy the new Webhook URL into your source.');
+      onSaved(); onClose();
+    } catch (e) { setErr((e as Error).message); } finally { setRotating(false); }
   };
 
   const field = (f: FieldSpec, secret: boolean) => {
@@ -406,6 +428,29 @@ function ConfigureModal({ spec, channel, onClose, onSaved }: {
               {spec.setup.map((s) => <li key={s}>{s}</li>)}
             </ol>
           </div>
+
+          {/* FB-2026-020: Re-Connect moved OFF the channel row to in here, folded shut. */}
+          {editing && canManage && (
+            <details className="card-pad" data-testid="advanced-reconnect" style={{ marginTop: 10 }}>
+              <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 12.5 }}>
+                Advanced — Re-Connect (changes the webhook URL)
+              </summary>
+              <div style={{ marginTop: 10 }}>
+                <div className="notice" style={{ borderColor: 'var(--danger)' }}>
+                  <Ic k="shield" />
+                  <div>
+                    Re-Connect gives this integration a <b>new webhook URL and key</b>. Only use it if the
+                    current URL has leaked or stopped working. <b>Leads stop arriving</b> the moment you do it,
+                    until the new URL is pasted into {spec.label}. We ask you to confirm first.
+                  </div>
+                </div>
+                <button className="btn" type="button" data-testid="reconnect-btn" disabled={rotating}
+                  title="Re-Connect — rotate the URL & key" onClick={rotate} style={{ color: 'var(--danger)' }}>
+                  <Ic k="refresh" />{rotating ? 'Re-connecting…' : 'Re-Connect'}
+                </button>
+              </div>
+            </details>
+          )}
         </div>
         <div className="af">
           <button className="btn" onClick={onClose}>Cancel</button>
@@ -546,14 +591,6 @@ export default function Channels() {
       await api.patch(`/channels/${c.id}`, { is_active: !c.is_active });
       toast(c.is_active ? 'Channel paused' : 'Channel resumed');
     } catch (e) { toast((e as Error).message, true); } finally { setBusyId(null); bump(); }
-  };
-
-  // ⋮ Re-Connect — rotate the public URL + generated key (re-auth / refresh).
-  const reconnect = async (c: Channel) => {
-    if (!await askConfirm(`Re-Connect “${c.name}”?\n\nThis rotates its webhook URL and key. Update the source (Meta / marketplace / your site) with the NEW URL — the old one stops working.`)) return;
-    setBusyId(c.id);
-    try { await api.post(`/channels/${c.id}/regenerate`, {}); toast('Re-connected — URL & key rotated'); }
-    catch (e) { toast((e as Error).message, true); } finally { setBusyId(null); bump(); }
   };
 
   // ⋮ Delete — soft-delete the connection (event history is kept for audit).
@@ -707,10 +744,6 @@ export default function Channels() {
                 <button className="btn" title="Edit field mapping" onClick={() => openCfg(c)}><Ic k="link" />Mapping</button>
               )}
               {canManage && (
-                <button className="btn" title="Re-Connect — rotate the URL & key" disabled={busyId === c.id} onClick={() => reconnect(c)}>
-                  <Ic k="refresh" />Re-Connect</button>
-              )}
-              {canManage && (
                 <button className="btn primary" title="Edit" onClick={() => openCfg(c)}><Ic k="cfg" />Edit</button>
               )}
               {canManage && (
@@ -754,7 +787,7 @@ export default function Channels() {
         ])} />
 
       {open && (
-        <ConfigureModal spec={open.spec} channel={open.channel}
+        <ConfigureModal spec={open.spec} channel={open.channel} canManage={canManage}
           onClose={() => setOpen(null)} onSaved={bump} />
       )}
       {fbPick && (

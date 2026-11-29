@@ -421,6 +421,70 @@ describe('Lead Capture Channels screen', () => {
     expect(toastFn).toHaveBeenCalledWith('Save this channel first — then press Continue with Facebook.', true);
   });
 
+  // ------------------------------------------- FB-2026-020: Re-Connect placement
+
+  it('FB-2026-020: Re-Connect is NOT on the channel row any more (it rotated the URL on a mis-click)', async () => {
+    render(<Channels />);
+    await waitFor(() => expect(screen.getAllByText('Meta — Vikaspuri IELTS').length).toBeGreaterThan(0));
+
+    // the row still carries the harmless actions...
+    expect(screen.getAllByText('URL').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Edit').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Pause').length).toBeGreaterThan(0);
+    // ...but nothing that rotates the webhook URL
+    expect(screen.queryByText('Re-Connect')).toBeNull();
+    expect(screen.queryByTitle('Re-Connect — rotate the URL & key')).toBeNull();
+  });
+
+  it('FB-2026-020: Re-Connect lives inside Configure, folded shut under Advanced', async () => {
+    render(<Channels />);
+    await waitFor(() => expect(screen.getAllByText('Meta — Vikaspuri IELTS').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText('Edit')[0]);
+
+    const adv = await waitFor(() => screen.getByTestId('advanced-reconnect')) as HTMLDetailsElement;
+    expect(adv.open).toBe(false);                                     // closed => cannot be hit by mistake
+    expect(adv.textContent).toMatch(/changes the webhook URL/i);
+    expect(adv.textContent).toMatch(/Leads stop arriving/i);
+    expect(within(adv).getByTestId('reconnect-btn')).toBeTruthy();
+  });
+
+  it('FB-2026-020: Re-Connect asks first — saying No rotates nothing', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<Channels />);
+    await waitFor(() => expect(screen.getAllByText('Meta — Vikaspuri IELTS').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText('Edit')[0]);
+    await waitFor(() => screen.getByTestId('advanced-reconnect'));
+
+    fireEvent.click(screen.getByTestId('reconnect-btn'));
+
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+    expect(String(confirmSpy.mock.calls[0][0])).toMatch(/changes its webhook URL and key/i);
+    expect(post).not.toHaveBeenCalledWith('/channels/1/regenerate', expect.anything());
+    confirmSpy.mockRestore();
+  });
+
+  it('FB-2026-020: saying Yes rotates the URL and tells you to paste the new one', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<Channels />);
+    await waitFor(() => expect(screen.getAllByText('Meta — Vikaspuri IELTS').length).toBeGreaterThan(0));
+    fireEvent.click(screen.getAllByText('Edit')[0]);
+    await waitFor(() => screen.getByTestId('advanced-reconnect'));
+
+    fireEvent.click(screen.getByTestId('reconnect-btn'));
+
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/channels/1/regenerate', {}));
+    expect(toastFn).toHaveBeenCalledWith(expect.stringContaining('Copy the new Webhook URL'), undefined);
+    confirmSpy.mockRestore();
+  });
+
+  it('FB-2026-020: a read-only user gets no Advanced / Re-Connect at all', async () => {
+    CAN = (p: string) => p === 'channel.read';
+    render(<Channels />);
+    await waitFor(() => expect(screen.getAllByText('Meta — Vikaspuri IELTS').length).toBeGreaterThan(0));
+    expect(screen.queryByTestId('advanced-reconnect')).toBeNull();
+    expect(screen.queryByTestId('reconnect-btn')).toBeNull();
+  });
+
   // -------------------------------------------------------------------- RBAC
 
   it('RBAC: a channel.read user sees the channels and the log but NO Configure / Pause / Connect', async () => {
