@@ -19,7 +19,7 @@ import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { CollectModal } from './sprint5';
 import { RowMenu, RowMenuItem } from './rowactions';
-import { AuditHistoryModal, FeeCards, FeeLedgerModal, paymentStatusCell } from './enrolmentfees';
+import { AuditHistoryModal, FeeCards, FeeLedgerModal, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
 import { DateRange } from './daterange';
 import { askConfirm, askText } from './askdialog';
 
@@ -176,6 +176,12 @@ export function PaymentPlansScreen() {
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
   const [create, setCreate] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
+  // FB-2026-023: the plan row gets the SAME ⋮ menu an enrolment row has — view the
+  // schedule, collect, change the plan, reset it — instead of two bare icons.
+  const [collectFor, setCollectFor] = useState<number | null>(null);
+  const [changeFor, setChangeFor] = useState<number | null>(null);
+  const [resetFor, setResetFor] = useState<any>(null);
+  const [ledgerFor, setLedgerFor] = useState<any>(null);
   const after = () => setTick((t) => t + 1);
 
   const qs = new URLSearchParams();
@@ -245,15 +251,42 @@ export function PaymentPlansScreen() {
           r.branch_name,
           { b: PLAN_STATUS_BADGE[r.status] ?? [r.status, 'b-gray'] },
           {
-            node: <RowBtns items={[
-              ['eye', 'View schedule', () => setDetail(Number(r.id))],
-              ...(can('payment_plan.delete') ? [['trash', 'Delete', () => void del(r)] as [string, string, () => void]] : []),
-            ]} />,
+            node: (
+              <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }} onClick={(ev) => ev.stopPropagation()}>
+                <button className="btn sm" data-testid={`plan-view-${r.id}`} onClick={() => setDetail(Number(r.id))}>
+                  <Ic k="eye" />View
+                </button>
+                {/* FB-2026-023 — view / collect / change / reset, like the Admissions row menu. */}
+                <RowMenu label="Payment plan actions" items={[
+                  { label: 'View schedule', icon: 'eye', onClick: () => setDetail(Number(r.id)) },
+                  { label: 'Fee Ledger', icon: 'rupee', onClick: () => setLedgerFor(r) },
+                  can('fee.collect') && r.status === 'active'
+                    && { label: 'Collect Payment', icon: 'rupee', onClick: () => setCollectFor(Number(r.enrolment_id)) },
+                  can('payment_plan.create')
+                    && { label: 'Change plan (fee setup)', icon: 'cfg', onClick: () => setChangeFor(Number(r.enrolment_id)) },
+                  can('payment_plan.create') && r.status === 'active'
+                    && { label: 'Reset plan (keep what is paid)', icon: 'refresh', onClick: () => setResetFor(r) },
+                  can('payment_plan.delete') && 'divider',
+                  can('payment_plan.delete')
+                    && { label: 'Delete plan', icon: 'trash', danger: true, onClick: () => void del(r) },
+                ] as Array<RowMenuItem | false>} />
+              </span>
+            ),
           },
         ])} />
       {/* client 30-Aug (point 4): New payment plan uses the SAME builder as Fee Management fee-setup. */}
       {create && <EnrolmentFeeSetupModal onClose={() => setCreate(false)} onSaved={() => { setCreate(false); after(); }} />}
       {detail != null && <PlanDetailModal id={detail} onClose={() => setDetail(null)} onChanged={after} />}
+      {/* FB-2026-023 */}
+      {collectFor != null && <CollectModal enrolmentId={collectFor} onClose={() => setCollectFor(null)} onSaved={() => { setCollectFor(null); after(); }} />}
+      {changeFor != null && <EnrolmentFeeSetupModal enrolmentId={changeFor} onClose={() => setChangeFor(null)} onSaved={() => { setChangeFor(null); after(); }} />}
+      {resetFor && (
+        <PlanResetupModal plan={resetFor}
+          enrolment={{ id: resetFor.enrolment_id, enrolment_id: resetFor.enrolment_id, enrolment_no: resetFor.enrolment_no,
+            net_fee_minor: resetFor.net_fee_minor ?? resetFor.total_minor, paid_minor: resetFor.paid_minor }}
+          onClose={() => setResetFor(null)} onDone={() => { setResetFor(null); after(); }} />
+      )}
+      {ledgerFor && <FeeLedgerModal enrolment={ledgerFor} onClose={() => setLedgerFor(null)} onChanged={after} />}
       {bulkModal}
     </>
   );

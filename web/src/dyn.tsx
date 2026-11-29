@@ -7488,13 +7488,81 @@ export function AssignEnrolmentBatchModal({ student, enrolment, onClose, onDone 
  * On save it PATCHes the enrolment's discount/fee (net recomputed + capped server-side) and
  * (re)builds the payment plan — replacing an existing plan when it has no payments applied.
  */
+/**
+ * FB-2026-023 — "there are 10, 15, 20 students now; if there are thousands, how many drops
+ * will we do? there will be two people of the same name". The enrolment picker on New payment
+ * plan was a plain <select> of every active enrolment. It is now the same TYPE-TO-SEARCH box
+ * the New enrollment screen uses: GET /enrolments?status=active&q= searches enrolment number,
+ * student name AND phone server-side, so a thousand students never has to be scrolled.
+ */
+export function EnrolmentLookup({ inputId, onPick }: { inputId?: string; onPick: (id: number) => void }) {
+  const [q, setQ] = useState('');
+  const [opts, setOpts] = useState<any[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [chosen, setChosen] = useState<any>(null);
+  useEffect(() => {
+    if (chosen) return;
+    const t = setTimeout(() => {
+      if (q.trim().length < 2) { setOpts([]); return; }
+      setBusy(true);
+      api.get<any>(`/enrolments?status=active&q=${encodeURIComponent(q.trim())}&limit=8`)
+        .then((r) => setOpts(Array.isArray(r) ? r : (r?.rows ?? []))).catch(() => setOpts([])).finally(() => setBusy(false));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [q, chosen]);
+
+  if (chosen) {
+    return (
+      <div className="notice" data-testid="enrol-picked">
+        <Ic k="check" />
+        <div style={{ flex: 1 }}>
+          <b className="mono">{chosen.enrolment_no}</b> · {chosen.lead_name ?? chosen.student_name}
+          {[chosen.branch_name, chosen.vertical_name].filter(Boolean).length
+            ? ` · ${[chosen.branch_name, chosen.vertical_name].filter(Boolean).join(' › ')}` : ''}
+          {chosen.course_name ? ` · ${chosen.course_name}` : ''}
+        </div>
+        <button className="btn sm" type="button" data-testid="enrol-pick-change"
+          onClick={() => { setChosen(null); setQ(''); setOpts([]); onPick(0); }}>Change</button>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <input id={inputId} className="ainp" data-testid="enrol-pick-search"
+        placeholder="Search by enrolment number / student name / phone…"
+        value={q} onChange={(ev) => setQ(ev.target.value)} />
+      {q.trim().length > 0 && q.trim().length < 2 && <span className="fhint">Type at least 2 characters.</span>}
+      {busy && <div className="sub" style={{ padding: '4px 2px' }}>Searching…</div>}
+      {!busy && q.trim().length >= 2 && opts.length === 0 && (
+        <div className="sub" style={{ padding: '4px 2px' }}>No active enrolment matches that.</div>
+      )}
+      {opts.length > 0 && (
+        <div className="card" style={{ marginTop: 4, maxHeight: 190, overflowY: 'auto' }}>
+          {opts.map((o: any) => (
+            <div className="lrow" key={o.id} style={{ cursor: 'pointer', padding: '8px 12px' }}
+              data-testid={`enrol-pick-${o.id}`}
+              onClick={() => { setChosen(o); setOpts([]); onPick(Number(o.id)); }}>
+              <div className="gr">
+                <div className="t1">{o.lead_name ?? o.student_name} · <span className="mono">{o.enrolment_no}</span></div>
+                <div className="t2">
+                  {[o.branch_name, o.vertical_name, o.course_name].filter(Boolean).join(' › ') || '—'}
+                  {o.net_fee_minor != null ? ` — net ${fmtINR(o.net_fee_minor)}` : ''}
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function EnrolmentFeeSetupModal({ enrolmentId, onClose, onSaved }: { enrolmentId?: number; onClose: () => void; onSaved: () => void }) {
   // client 30-Aug (point 4): the same builder powers BOTH the Fee Management fee-setup (fixed
   // enrolmentId) AND the Payment Plans module's "New payment plan" (no id → pick an enrolment,
   // Branch › Vertical shown in the picker). Same function, same instalment setup, one component.
   const [picked, setPicked] = useState<number>(enrolmentId ?? 0);
   const eid = enrolmentId ?? picked;
-  const pickList = useFetch<any[]>(!enrolmentId ? '/enrolments?status=active' : null, [enrolmentId]);
   const enr = useFetch<any>(eid ? `/enrolments/${eid}` : null, [eid]);
   const planFetch = useFetch<any[]>(eid ? `/payment-plans?enrolment_id=${eid}` : null, [eid]);
   const e = enr.data;
@@ -7548,12 +7616,8 @@ export function EnrolmentFeeSetupModal({ enrolmentId, onClose, onSaved }: { enro
         <div className="form-grid" style={{ marginBottom: 10 }}>
           <div className="fld span2">
             <label htmlFor="fs-enr">Enrolment <span className="star">*</span></label>
-            <select id="fs-enr" className="ainp" value={picked || ''} onChange={(ev) => setPicked(Number(ev.target.value) || 0)}>
-              <option value="">— pick an enrolment —</option>
-              {(pickList.data ?? []).map((en: any) => (
-                <option key={en.id} value={en.id}>{en.enrolment_no} · {en.lead_name}{[en.branch_name, en.vertical_name].filter(Boolean).length ? ` · ${[en.branch_name, en.vertical_name].filter(Boolean).join(' › ')}` : ''}{en.course_name ? ` · ${en.course_name}` : ''} — net {fmtINR(en.net_fee_minor)}</option>
-              ))}
-            </select>
+            {/* FB-2026-023: type-to-search, not a dropdown of every enrolment. */}
+            <EnrolmentLookup inputId="fs-enr" onPick={(id) => setPicked(id)} />
           </div>
         </div>
       )}
