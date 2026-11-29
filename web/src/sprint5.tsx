@@ -37,6 +37,9 @@ import { askConfirm, askText } from './askdialog';
 /*  shared bits                                                          */
 /* ==================================================================== */
 
+/** A blank line inside a confirm-dialog message. */
+const NUM_NL2 = '\n\n';
+
 const RowBtns = ({ items }: { items: Array<[string, string, () => void]> }) => (
   <div className="rowacts">
     {items.map(([icon, title, fn]) => (
@@ -2070,9 +2073,28 @@ export function EditPaymentModal({ r, onClose, onSaved }: { r: any; onClose: () 
  * different numbers.
  */
 export function NumberingCard() {
+  const { can } = useAuth();
   const { data, reload } = useFetch<any>('/numbering');
   const [edit, setEdit] = useState<any>(null);
+  const [busyId, setBusyId] = useState<number | null>(null);
   const series = data?.series ?? [];
+  const canEdit = can('settings.update');
+
+  // FB-2026-021: the client asked for a Delete on the series he does not need. The
+  // ORG-WIDE row of a kind is the fallback every branch falls back to, and deleting it
+  // would have the next allocation lazily re-create it at next_number = 1 — i.e. repeat
+  // numbers that are already issued. So org-wide rows are not deletable (the server
+  // refuses them too); a branch / vertical override is.
+  const del = async (sr: any) => {
+    const scope = [sr.branch_name, sr.vertical_name].filter(Boolean).join(' · ');
+    const msg = 'Delete the ' + scope + ' series for ' + sr.label + '?' + NUM_NL2
+      + 'Numbers already issued do not change. From now on ' + scope
+      + ' will take its numbers from the org-wide ' + sr.label + ' series instead.';
+    if (!await askConfirm(msg)) return;
+    setBusyId(Number(sr.id));
+    try { await api.del('/numbering/' + sr.id); toast('Series deleted'); reload(); }
+    catch (e) { toast((e as Error).message, true); } finally { setBusyId(null); }
+  };
 
   return (
     <div className="card">
@@ -2088,6 +2110,12 @@ export function NumberingCard() {
           A branch or vertical series overrides the org-wide one — <b>most specific wins</b>, the same rule
           the SLA policies and the channel credentials use.
         </p>
+        {/* FB-2026-021: say plainly which rows can go, so the trash icon is never a mystery. */}
+        <p className="sub" style={{ marginTop: 0 }}>
+          A <b>branch / vertical</b> series can be deleted — numbers already issued never change, that
+          scope simply falls back to the org-wide series. The <b>org-wide (fallback)</b> row of each document
+          cannot be deleted, because the next number would restart at 1 and repeat a number you have given out.
+        </p>
         <TableCard
           title="" icon="doc"
           cols={['Document', 'Scope', 'Next number looks like', 'Next #', 'Resets', '']}
@@ -2100,7 +2128,22 @@ export function NumberingCard() {
             { mono: s.preview },
             String(s.next_number),
             s.reset_period === 'none' ? 'Never' : s.reset_period === 'yearly' ? 'Every year' : 'Every month',
-            { node: <RowBtns items={[['pencil', 'Edit', () => setEdit(s)]]} /> },
+            { node: !canEdit ? '' : (
+              <div className="rowacts">
+                <button className="icon-btn sm" title="Edit" onClick={(e) => { e.stopPropagation(); setEdit(s); }}>
+                  <Ic k="pencil" />
+                </button>
+                {/* FB-2026-021 */}
+                <button className="icon-btn sm" data-testid={`num-del-${s.id}`}
+                  disabled={(!s.branch_id && !s.vertical_id) || busyId === Number(s.id)}
+                  title={!s.branch_id && !s.vertical_id
+                    ? 'This is the org-wide fallback every branch uses — it cannot be deleted. Edit it instead.'
+                    : 'Delete this branch / vertical series'}
+                  onClick={(e) => { e.stopPropagation(); void del(s); }}>
+                  <Ic k="trash" />
+                </button>
+              </div>
+            ) },
           ])}
         />
       </div>

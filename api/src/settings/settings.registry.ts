@@ -109,11 +109,17 @@ export const SETTING_GROUPS: SettingGroup[] = [
     // Client ID re-model (dev/97). The FIXED org/centre code that prefixes every Student ID
     // (`<CENTRE_CODE>-<YEAR>-<NNN>`, e.g. VP001-2026-001). A single value set once here — NOT
     // derived per branch. Changing it affects NEW Student IDs only; existing IDs are stable.
+    // FB-2026-021: the client read this card as a SECOND place to set up Student IDs and
+    // asked for it to be removed. It is not a duplicate — it is the only thing that supplies
+    // the <CENTRE> part of every new Student ID, so removing it would silently fall every
+    // future Student ID back to the built-in VP001. The wording now says exactly that.
     key: 'student_centre_code', label: 'Student ID centre code', icon: 'doc',
-    blurb: 'The fixed centre code that prefixes every Student ID, e.g. VP001 → VP001-2026-001. '
-      + 'One value for the whole organisation. Changing it changes only Student IDs minted afterwards.',
+    blurb: 'This is NOT a second Student ID setup — it is the one value that fills the CENTRE part of '
+      + 'the Student ID a new student is given: CENTRE-YEAR-NNN, e.g. VP001-2026-001. The year and the '
+      + 'running number are automatic. One value for the whole organisation; changing it changes only the '
+      + 'Student IDs created afterwards, never the IDs students already have.',
     fields: [
-      { key: 'code', label: 'Centre code', type: 'text', hint: 'Uppercase, e.g. VP001 (no spaces). Used as the Student ID prefix.' },
+      { key: 'code', label: 'Centre code', type: 'text', hint: 'Uppercase, no spaces, e.g. VP001 — it becomes the first part of every new Student ID.' },
     ],
   },
   {

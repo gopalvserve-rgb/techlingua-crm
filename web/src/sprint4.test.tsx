@@ -718,6 +718,55 @@ describe('Administration › Settings', () => {
     expect(post).not.toHaveBeenCalledWith('/settings/numbering_series', expect.anything());
   });
 
+  /* --------------------------- FB-2026-021: Delete a numbering series ----------- */
+
+  it('FB-2026-021: a branch / vertical series can be DELETED, after a confirm that says numbers already issued do not change', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<Settings />);
+    await screen.findByText('Numbering series');
+    await screen.findByText('Fee receipts');
+
+    // id 4 is the Vikaspuri receipt override
+    const btn = screen.getByTestId('num-del-4') as HTMLButtonElement;
+    expect(btn.disabled).toBe(false);
+    fireEvent.click(btn);
+
+    await waitFor(() => expect(del).toHaveBeenCalledWith('/numbering/4'));
+    const msg = String(confirmSpy.mock.calls[0][0]);
+    expect(msg).toMatch(/Vikaspuri/);
+    expect(msg).toMatch(/already issued do not change/i);
+    expect(msg).toMatch(/org-wide Fee receipts series/i);
+    confirmSpy.mockRestore();
+  });
+
+  it('FB-2026-021: saying No to the confirm deletes nothing', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    render(<Settings />);
+    await screen.findByText('Fee receipts');
+    fireEvent.click(screen.getByTestId('num-del-4'));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalled());
+    expect(del).not.toHaveBeenCalledWith('/numbering/4');
+    confirmSpy.mockRestore();
+  });
+
+  it('FB-2026-021: the ORG-WIDE fallback row cannot be deleted — the button says why', async () => {
+    render(<Settings />);
+    await screen.findByText('Quotations');
+    const btn = screen.getByTestId('num-del-3') as HTMLButtonElement;   // id 3 = org-wide quotation
+    expect(btn.disabled).toBe(true);
+    expect(btn.title).toMatch(/org-wide fallback/i);
+    expect(btn.title).toMatch(/cannot be deleted/i);
+    fireEvent.click(btn);
+    expect(del).not.toHaveBeenCalledWith('/numbering/3');
+  });
+
+  it('FB-2026-021: the card explains which rows can go and why the fallback stays', async () => {
+    render(<Settings />);
+    await screen.findByText('Numbering series');
+    expect(screen.getByText(/numbers already issued never change/i)).toBeTruthy();
+    expect(screen.getByText(/restart at 1 and repeat a number you have given out/i)).toBeTruthy();
+  });
+
   it('ENROLMENT APPROVALS is OFF by default, and turning it on is one settings write', async () => {
     render(<Settings />);
     await screen.findByText('Enrolment approvals');
