@@ -61,6 +61,12 @@ export class PlanService {
       `SELECT pp.id, pp.plan_type, pp.frequency, pp.total_minor, pp.down_payment_minor,
               pp.num_installments, pp.start_date, pp.status, pp.created_at,
               pp.enrolment_id, e.enrolment_no, e.net_fee_minor,
+              -- FB-2026-028: the Fee ledger opened from a plan row is the ENROLMENT's ledger, so the
+              -- row carries the enrolment's own numbers (exam fee, what the receipts add up to, the
+              -- balance) - the same ones the Admissions & Enrolment list hands that modal.
+              COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor, e.student_profile_id,
+              COALESCE(fr.paid_minor, 0) AS enrolment_paid_minor,
+              (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(fr.paid_minor, 0) AS balance_minor,
               COALESCE(l.full_name, sp.full_name) AS student_name, COALESCE(l.phone, sp.phone) AS student_phone,
               c.name AS course_name, b.name AS branch_name, v.name AS vertical_name,
               u.name AS counsellor_name,
@@ -78,6 +84,10 @@ export class PlanService {
          JOIN vertical v ON v.id = e.vertical_id
          LEFT JOIN m_course c ON c.id = e.course_id
          LEFT JOIN "user" u ON u.id = e.counsellor_id
+         LEFT JOIN LATERAL (
+           SELECT COALESCE(sum(f.amount_minor), 0) AS paid_minor
+             FROM fee_receipt f WHERE f.enrolment_id = e.id AND f.deleted_at IS NULL
+         ) fr ON TRUE
         WHERE ${where.join(' AND ')}
         ORDER BY pp.created_at DESC
         LIMIT $${params.length}`,

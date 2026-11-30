@@ -259,7 +259,7 @@ export function PaymentPlansScreen() {
                 {/* FB-2026-023 — view / collect / change / reset, like the Admissions row menu. */}
                 <RowMenu label="Payment plan actions" items={[
                   { label: 'View schedule', icon: 'eye', onClick: () => setDetail(Number(r.id)) },
-                  { label: 'Fee Ledger', icon: 'rupee', onClick: () => setLedgerFor(r) },
+                  { label: 'Fee Ledger', icon: 'rupee', onClick: () => setLedgerFor(planEnrolment(r)) },
                   can('fee.collect') && r.status === 'active'
                     && { label: 'Collect Payment', icon: 'rupee', onClick: () => setCollectFor(Number(r.enrolment_id)) },
                   can('payment_plan.create')
@@ -687,6 +687,24 @@ export function groupDuesByEnrolment(rs: any[]): any[] {
     if (Number(r.overdue_days ?? 0) > Number(g.overdue_days ?? 0)) { g.overdue_days = r.overdue_days; g.bucket = r.bucket; }
   }
   return order.map((k) => by.get(k)).filter(Boolean);
+}
+
+/**
+ * FB-2026-028 (Md Alam, 30 Nov 2026) — "you have put the same fee ledger in the payment plan;
+ * look at this, it is not working ... you should have the same fee ledger as in admission and
+ * enrolment". The ⋮ menu handed the shared ledger the PLAN row, whose `id` is the plan's id, and
+ * the modal reads `enrolment.id` — so it loaded receipts for the wrong record and showed
+ * Received ₹0, Balance ₹0 and "No payment plan has been set up yet" on a plan with ₹30,000 paid.
+ * A plan row becomes the same enrolment shape the Fee Management rows already use.
+ */
+function planEnrolment(r: any) {
+  return {
+    id: Number(r.enrolment_id), enrolment_no: r.enrolment_no, lead_name: r.student_name,
+    net_fee_minor: Number(r.net_fee_minor ?? r.total_minor ?? 0), exam_fee_minor: Number(r.exam_fee_minor ?? 0),
+    balance_minor: Number(r.balance_minor ?? (Number(r.scheduled_minor ?? r.total_minor ?? 0) - Number(r.paid_minor ?? 0))),
+    paid_minor: Number(r.enrolment_paid_minor ?? r.paid_minor ?? 0),
+    student_profile_id: r.student_id ?? r.student_profile_id ?? null,
+  };
 }
 
 /** A dues row → the enrolment shape the shared fee ledger / audit modals read. */
