@@ -1231,6 +1231,9 @@ function QuickContact() {
   const [whatsapp, setWhatsapp] = useState('');
   const [email, setEmail] = useState('');
   const [results, setResults] = useState<any[] | null>(null);
+  // FB-2026-019 (re-report) — the rows on show came from the wider "search any lead" lookup,
+  // not from this user's own leads: the table says so, and they open read-only.
+  const [fromAll, setFromAll] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const verticals = ref.verticals.filter((v) => !scope.branch || Number(v.branch_id) === scope.branch);
@@ -1246,26 +1249,40 @@ function QuickContact() {
   const campaignName = ref.campaigns.find((c) => Number(c.id) === scope.campaign)?.name;
 
   const search = async () => {
-    const q = (phone || altPhone || whatsapp || name).trim();
+    // FB-2026-019 (client re-report, 30 Nov) — "still not able to search from quick contact":
+    // Email is one of the four boxes on this card, but it was never part of what was looked up,
+    // so a search by email quietly became an EMPTY query — and an empty query asked the API for
+    // the whole list, which came back as the first 20 leads. Nothing was being searched at all.
+    // Email counts now, and an empty card says so instead of listing everybody.
+    const q = (phone || altPhone || whatsapp || name || email).trim();
     // phone values carry "+<dial><national>" — search by digits, country-agnostic
+    if (!q) { toast('Type a name, number or email above, then press Search', true); return; }
     setBusy(true);
     setLastQ(q);
     setAllHits(null);
     // FB-2026-019 - the wider "any lead" lookup runs alongside; it must never fail the search
-    if (canSearchAll && q.length >= 3) {
-      api.get<any[]>(`/leads/search-all?q=${encodeURIComponent(q)}`).then(setAllHits).catch(() => setAllHits(null));
-    }
+    const wider: Promise<any[]> = canSearchAll && q.length >= 3
+      ? api.get<any[]>(`/leads/search-all?q=${encodeURIComponent(q)}`).catch(() => [])
+      : Promise.resolve([]);
     try {
       const params = new URLSearchParams();
-      if (q) params.set('q', q);
+      params.set('q', q);
       if (scope.branch) params.set('branch_id', String(scope.branch));
       if (scope.vertical) params.set('vertical_id', String(scope.vertical));
       if (scope.pipeline) params.set('pipeline_id', String(scope.pipeline));
       if (scope.campaign) params.set('campaign_id', String(scope.campaign));
       params.set('limit', '20');
       const r = await api.get<{ total: number; rows: any[] }>(`/leads?${params.toString()}`);
-      setResults(r.rows);
-      if (!r.rows.length) {
+      const hits = await wider;
+      setAllHits(hits);
+      // FB-2026-019 (re-report) — when this user's own leads hold nothing, the leads the wider
+      // "search any lead" DID find are put in the table right away (read-only, as everywhere
+      // else), instead of waiting behind a chip the client never clicked. "No matching" on a
+      // lead that plainly exists is what was reported twice.
+      const extra = r.rows.length ? [] : hits.filter((h: any) => !r.rows.some((x: any) => Number(x.id) === Number(h.id)));
+      setResults(r.rows.length ? r.rows : extra);
+      setFromAll(!r.rows.length && extra.length > 0);
+      if (!r.rows.length && !extra.length) {
         toast(canSearchAll
           ? 'No matching contact of yours — try "Search all leads" below, or Add Lead to create one'
           : 'No matching contacts — use Add Lead to create one');
@@ -1357,10 +1374,16 @@ function QuickContact() {
       </div>
       {results !== null && (
         <div style={{ marginTop: 18 }}>
-          <TableCard title="Matching contacts" cols={LEAD_COLS} rows={results.map((l) => leadRow(l, openLead, openNotes))}
+          <TableCard title={fromAll ? 'Matching contacts — found in all leads' : 'Matching contacts'}
+            cols={LEAD_COLS} rows={results.map((l) => leadRow(l, openLead, openNotes))}
             empty="No matching contacts — Add Lead to create one"
             more={<a onClick={() => openAdd('dash.quickcontact')} style={{ cursor: 'pointer', color: 'var(--primary)' }}>+ Add Lead</a>}
             onRowClick={(i) => openLead(Number(results[i].id))} />
+          {fromAll && (
+            <div className="sub" data-testid="qc-from-all" style={{ marginTop: 8 }}>
+              None of your own leads matched “{lastQ}”, so these are from all leads — they open read-only.
+            </div>
+          )}
           {/* FB-2026-019 — leads this search could not return (someone else's, or outside the
               Scope picked above) are offered here, exactly as on the Leads screen. */}
           {canSearchAll && (elsewhere > 0 ? (

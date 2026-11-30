@@ -53,17 +53,38 @@ const HITS = [
 beforeEach(() => { cleanup(); CAN = true; paths.length = 0; ROUTES = {}; });
 
 describe('Quick Contact search reaches the same leads as the Leads search', () => {
-  it('a number nobody of mine owns: the wider lookup runs and offers the leads it found', async () => {
+  it('a number nobody of mine owns: the leads the wider lookup found are shown straight away', async () => {
     ROUTES = { '/leads/search-all': HITS, '/leads': { total: 0, rows: [] } };
     draw();
     fireEvent.change(screen.getByPlaceholderText('Contact Name'), { target: { value: 'Shivani' } });
     fireEvent.click(screen.getByRole('button', { name: /Search/ }));
-    const notice = await screen.findByTestId('qc-search-all-notice');
-    expect(notice.textContent).toContain('2 more leads match “Shivani”');
+    // FB-2026-019 re-report: no second click. The rows are in the table, with the reason above them.
+    expect(await screen.findByText('Shivani Rao')).toBeTruthy();
+    expect(screen.getByText('Shivani K')).toBeTruthy();
+    expect(screen.getByTestId('qc-from-all').textContent).toContain('None of your own leads matched');
+    expect(screen.getByText('Matching contacts — found in all leads')).toBeTruthy();
     expect(paths).toContain('/leads/search-all?q=Shivani');
-    fireEvent.click(notice);
-    expect(await screen.findByTestId('lead-search-results')).toBeTruthy();  // searched already
+    // the full "search any lead" screen is still one click away
+    fireEvent.click(screen.getByTestId('qc-search-all'));
+    expect(await screen.findByTestId('lead-search-results')).toBeTruthy();
     expect((screen.getByTestId('lead-search-input') as HTMLInputElement).value).toBe('Shivani');
+  });
+
+  it('an email typed in Quick Contact is what gets searched — it used to be ignored', async () => {
+    ROUTES = { '/leads/search-all': [], '/leads': { total: 1, rows: [{ id: 462, full_name: 'Ajit Singh' }] } };
+    draw();
+    fireEvent.change(screen.getByPlaceholderText('Email'), { target: { value: 'ajit@example.com' } });
+    fireEvent.click(screen.getByRole('button', { name: /Search/ }));
+    await waitFor(() => expect(paths.some((p) => p.startsWith('/leads?') && p.includes('q=ajit%40example.com'))).toBe(true));
+    expect(await screen.findByText('Ajit Singh')).toBeTruthy();
+  });
+
+  it('Search with nothing filled in does not ask the API for the whole list', async () => {
+    ROUTES = { '/leads/search-all': [], '/leads': { total: 99, rows: [{ id: 1, full_name: 'Somebody' }] } };
+    draw();
+    fireEvent.click(screen.getByRole('button', { name: /Search/ }));
+    await waitFor(() => expect(paths.some((p) => p.startsWith('/leads?'))).toBe(false));
+    expect(screen.queryByText('Somebody')).toBeNull();
   });
 
   it('a lead the search already returned is not counted twice', async () => {
@@ -73,6 +94,8 @@ describe('Quick Contact search reaches the same leads as the Leads search', () =
     fireEvent.click(screen.getByRole('button', { name: /Search/ }));
     const notice = await screen.findByTestId('qc-search-all-notice');
     expect(notice.textContent).toContain('1 more lead match');
+    // this user's own lead matched, so the table is their own list, not the wider one
+    expect(screen.queryByTestId('qc-from-all')).toBeNull();
   });
 
   it('without lead.search nothing extra is fetched and no chip appears', async () => {
