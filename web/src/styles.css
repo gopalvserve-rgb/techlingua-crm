@@ -1101,7 +1101,12 @@ select.ainp option{background:var(--surface);color:var(--text)}
 .toolbar-surface{padding:10px 14px}
 .filter-row .ainp{width:auto}
 .filter-row input.ainp:not([type=date]){min-width:220px}
+/* A checkbox WITH ITS LABEL, anywhere in the app (FB-2026-029): `.chk` above is the bare 18px
+   tick BOX (fixed size, transparent text) for a follow-up row — putting it on a <label> squeezed
+   the box and its words into 18px and hid the words, which is what the client photographed on
+   Fee Management > Reminder settings. Use .chkline for a label, .chk only for the tick box. */
 .chkline{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--text);cursor:pointer}
+.chkline input[type=checkbox]{flex:none;width:15px;height:15px;margin:0;accent-color:var(--primary);cursor:pointer}
 .calls-view .fld>span:first-child{font-size:11px;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:.03em;display:block;margin-bottom:6px}
 .calls-view label.fld{display:block}
 .split2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}

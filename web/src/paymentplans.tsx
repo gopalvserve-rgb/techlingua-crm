@@ -768,11 +768,11 @@ export function ReminderConfigModal({ onClose }: { onClose: () => void }) {
       <div className="add-modal" style={{ maxWidth: 560 }}>
         <div className="ah"><h3><Ic k="bell" />Auto fee-reminder settings</h3><button className="ax" onClick={onClose} aria-label="Close"><Ic k="x" /></button></div>
         <div className="abody">
-          <label className="chk" style={{ marginBottom: 10 }}><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enable automatic fee reminders</label>
+          <label className="chkline" style={{ marginBottom: 10 }}><input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Enable automatic fee reminders</label>
           <div className="fld"><label>Channels</label>
             <div style={{ display: 'flex', gap: 12 }}>
               {['whatsapp', 'sms', 'email'].map((c) => (
-                <label key={c} className="chk"><input type="checkbox" checked={channels.includes(c)} onChange={() => toggleCh(c)} /> {c.toUpperCase()}</label>
+                <label key={c} className="chkline"><input type="checkbox" checked={channels.includes(c)} onChange={() => toggleCh(c)} /> {c.toUpperCase()}</label>
               ))}
             </div>
             <div className="fhint">A channel with no credentials degrades cleanly (a skipped/failed row in the send log — no error).</div>
@@ -781,7 +781,7 @@ export function ReminderConfigModal({ onClose }: { onClose: () => void }) {
             <div className="fld"><label htmlFor="rc-ds">Remind days BEFORE due</label><input id="rc-ds" className="ainp" value={dueSoon} onChange={(e) => setDueSoon(e.target.value)} placeholder="3" /><div className="fhint">Comma-separated, e.g. 3, 1</div></div>
             <div className="fld"><label htmlFor="rc-od">Remind days AFTER due (overdue)</label><input id="rc-od" className="ainp" value={overdue} onChange={(e) => setOverdue(e.target.value)} placeholder="3, 7" /></div>
           </div>
-          <label className="chk"><input type="checkbox" checked={onDue} onChange={(e) => setOnDue(e.target.checked)} /> Also remind ON the due date</label>
+          <label className="chkline"><input type="checkbox" checked={onDue} onChange={(e) => setOnDue(e.target.checked)} /> Also remind ON the due date</label>
           <div className="notice" style={{ marginTop: 10 }}><Ic k="bell" /><div>Each reminder fires at most once per installment per stage (idempotent). These stages map to the "Installment Due Soon / Due Today / Payment Overdue" automation events.</div></div>
         </div>
         <div className="af">

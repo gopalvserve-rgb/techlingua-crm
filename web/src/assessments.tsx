@@ -1878,7 +1878,7 @@ function GradeSchemeModal({ scheme, onClose, onSaved }: { scheme: any; onClose: 
     <DetailModal title={isNew ? 'New grade scheme' : 'Edit grade scheme'} icon="grid" width={640} onClose={onClose}
       footer={<><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></>}>
       <div className="fld"><label>Name *</label><input className="ainp" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. India Standard" /></div>
-      <label className="chk" style={{ display: 'flex', gap: 8, alignItems: 'center', margin: '8px 0' }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>
+      <label className="chkline" style={{ display: 'flex', margin: '8px 0' }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Active</label>
       <Section title="Bands (contiguous 0–100, at least one pass)">
         <table className="mini-table" style={{ width: '100%', fontSize: 13 }}>
           <thead><tr><th>Label</th><th>Min %</th><th>Max %</th><th>Pass</th><th></th></tr></thead>
