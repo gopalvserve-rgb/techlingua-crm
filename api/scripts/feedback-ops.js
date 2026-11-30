@@ -117,9 +117,9 @@ async function main() {
 
     /**
      * Close Answered notes whose last word is our (non-question) answer, at least minH hours old.
-     * The rule itself is dist/feedback/autoclose (unit-tested): FB-2026-019 / FB-2026-007 were
-     * resolved on 30 Nov over a client follow-up that had been stored as "our answer", so WHO
-     * wrote last decides — a word from the REPORTER is never closed over.
+     * The rule itself is dist/feedback/autoclose (unit-tested): on 30 Nov this was about to
+     * resolve FB-2026-019 and FB-2026-007 over client follow-ups that had been stored as "our
+     * answer". Only the support account's own word closes a note now.
      */
     const closeDue = async (refs, minH) => {
       const questions = new Set(readState().questions ?? []);
@@ -128,10 +128,12 @@ async function main() {
         const n = await note(ref);
         if (!n) { console.log(`  ${ref}: no such note`); continue; }
         const last = await db.one(
-          `SELECT author_id, is_answer, created_at FROM feedback_message WHERE feedback_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, [n.id]);
+          `SELECT m.author_id, m.is_answer, m.created_at, u.name AS author_name
+             FROM feedback_message m LEFT JOIN "user" u ON u.id = m.author_id
+            WHERE m.feedback_id = $1 ORDER BY m.created_at DESC, m.id DESC LIMIT 1`, [n.id]);
         const blocked = autoCloseBlockedBecause(
           { reference: ref, status: n.status, created_by: n.created_by }, last,
-          { minHours: minH, isQuestion: questions.has(ref) });
+          { minHours: minH, isQuestion: questions.has(ref), supportUserId: me.id });
         if (blocked) { console.log(`  ${ref}: ${blocked}`); continue; }
         if (dry) { console.log(`  ${ref}: WOULD resolve (answered ${hoursSince(last.created_at)}h ago)`); continue; }
         await svc.resolve(ctx, Number(n.id), { status: 'RESOLVED', resolution: CLOSE_NOTE });
@@ -190,19 +192,19 @@ async function status(db) {
     `SELECT f.id, f.reference, f.status, f.kind, f.page_path, f.message, f.created_at, f.updated_at, u.name AS author,
             (SELECT count(*)::int FROM feedback_attachment a WHERE a.feedback_id = f.id) AS files,
             lm.is_answer AS last_is_answer, lm.created_at AS last_at, lu.name AS last_by,
-            (lm.author_id = f.created_by) AS last_is_reporter
+            (lower(lu.email) = $1) AS last_is_support
        FROM feedback f JOIN "user" u ON u.id = f.created_by
        LEFT JOIN LATERAL (SELECT m.author_id, m.is_answer, m.created_at FROM feedback_message m
                            WHERE m.feedback_id = f.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) lm ON true
        LEFT JOIN "user" lu ON lu.id = lm.author_id
       WHERE f.status IN ('OPEN', 'ACKNOWLEDGED', 'ANSWERED')
-      ORDER BY CASE f.status WHEN 'ANSWERED' THEN 1 ELSE 0 END, f.created_at`);
+      ORDER BY CASE f.status WHEN 'ANSWERED' THEN 1 ELSE 0 END, f.created_at`, [SUPPORT_EMAIL]);
   const counts = await db.query(`SELECT status, count(*)::int AS n FROM feedback GROUP BY status ORDER BY status`);
   console.log('ALL:', counts.map((c) => `${c.status} ${c.n}`).join(' · ') || 'none');
   for (const r of rows) {
-    // FB-2026-019 / FB-2026-007: the client reports from a team account, so their own follow-up
-    // can carry the "answer" flag. Who wrote it is what the queue has to read.
-    const who = r.last_is_reporter ? `${r.last_by} (REPORTER — re-opened)` : r.last_is_answer ? 'our answer' : r.last_by;
+    // FB-2026-019 / FB-2026-007: the client's people are on the feedback team, so their own
+    // follow-up can carry the "answer" flag. Only the support account's word is our answer.
+    const who = r.last_is_support ? 'our answer' : `${r.last_by} (the client — WAITING ON US)`;
     const last = r.last_at ? ` | last word: ${who} ${hours(r.last_at)}h ago` : '';
     console.log(`${r.reference} | ${r.status} | ${r.kind} | ${r.page_path} | filed ${hours(r.created_at)}h ago by ${r.author} | ${r.files} file(s)${last}`);
     console.log(`    ${String(r.message).replace(/\s+/g, ' ').slice(0, 300)}`);
