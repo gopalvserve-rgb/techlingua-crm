@@ -545,7 +545,12 @@ function FeedbackDetail({ id, team, meId, onClose, onChanged }: { id: number; te
   const [tick, setTick] = useState(0);
   const { data: n } = useFetch<FbNote>(`/feedback/${id}`, [tick]);
   const [reply, setReply] = useState('');
-  const [asAnswer, setAsAnswer] = useState(true);
+  // FB-2026-019 / FB-2026-007 (30 Nov 2026) — this box used to start TICKED. The client reports
+  // every note from an account that is on the feedback team, so "still not able to search,
+  // recheck and fix it" was filed as the team's own ANSWER: the note went to Answered and the
+  // daily round resolved it a day later with nobody having answered anything. Writing on your own
+  // note is a follow-up unless you say otherwise.
+  const [asAnswer, setAsAnswer] = useState(false);
   const [resolution, setResolution] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);

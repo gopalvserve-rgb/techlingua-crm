@@ -128,6 +128,35 @@ describe('Help & Support › Feedback', () => {
     expect(await screen.findByTestId('fb-row-10')).toBeTruthy();
   });
 
+  /**
+   * FB-2026-019 / FB-2026-007 (30 Nov 2026) — the client files every note from an account that
+   * is on the feedback team, and this box started TICKED, so their own "still not working,
+   * recheck it" went in as the team's ANSWER: the note turned Answered and the daily reply round
+   * resolved the complaint a day later. Writing on your own note is a follow-up unless you say
+   * otherwise — and saying otherwise still works.
+   */
+  it('a team member writing on their OWN note sends a follow-up, not an answer, unless they tick the box', async () => {
+    can.mockImplementation((k: string) => k === 'feedback.manage');
+    meId = 2;                                   // the note's created_by — their own note
+    notes = [NOTE({ status: 'ANSWERED', messages: [{ id: 1, body: 'Fixed — please check', is_answer: true, created_at: new Date().toISOString(), author: { id: 1, name: 'Team', role: 'Super Admin' } }] })];
+    render(<FeedbackPage />);
+    fireEvent.click(await screen.findByTestId('fb-tab-ANSWERED'));
+    fireEvent.click(await screen.findByTestId('fb-row-10'));
+    const box = (await screen.findByTestId('fb-detail')).querySelector('input[type=checkbox]') as HTMLInputElement;
+    expect(box).toBeTruthy();
+    expect(box.checked).toBe(false);
+    fireEvent.change(screen.getByTestId('fb-reply'), { target: { value: 'Still not able to search — recheck and fix it' } });
+    fireEvent.click(screen.getByTestId('fb-reply-send'));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/feedback/10/replies',
+      { body: 'Still not able to search — recheck and fix it', answer: false }));
+
+    fireEvent.click(box);                        // and the official answer is still one tick away
+    expect(box.checked).toBe(true);
+    fireEvent.change(screen.getByTestId('fb-reply'), { target: { value: 'This is the answer.' } });
+    fireEvent.click(screen.getByTestId('fb-reply-send'));
+    await waitFor(() => expect(post).toHaveBeenCalledWith('/feedback/10/replies', { body: 'This is the answer.', answer: true }));
+  });
+
   it('the team answers, acknowledges, resolves with an outcome note — and opens a note from ?fb=', async () => {
     can.mockImplementation((k: string) => k === 'feedback.manage');
     meId = 1;

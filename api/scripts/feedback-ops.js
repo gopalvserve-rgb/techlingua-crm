@@ -115,21 +115,27 @@ async function main() {
       if (!dry) writeState({ ...st, questions: [...qs] });
     };
 
-    /** Close Answered notes whose last word is our (non-question) answer, at least minH hours old. */
+    /**
+     * Close Answered notes whose last word is our (non-question) answer, at least minH hours old.
+     * The rule itself is dist/feedback/autoclose (unit-tested): FB-2026-019 / FB-2026-007 were
+     * resolved on 30 Nov over a client follow-up that had been stored as "our answer", so WHO
+     * wrote last decides — a word from the REPORTER is never closed over.
+     */
     const closeDue = async (refs, minH) => {
       const questions = new Set(readState().questions ?? []);
+      const { autoCloseBlockedBecause, hoursSince } = require(path.join(API, 'dist/feedback/autoclose'));
       for (const ref of refs) {
         const n = await note(ref);
         if (!n) { console.log(`  ${ref}: no such note`); continue; }
-        if (n.status !== 'ANSWERED') { console.log(`  ${ref}: is ${n.status}, not closed`); continue; }
-        if (questions.has(ref)) { console.log(`  ${ref}: our answer was a question — waiting for the client`); continue; }
         const last = await db.one(
           `SELECT author_id, is_answer, created_at FROM feedback_message WHERE feedback_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1`, [n.id]);
-        if (!last || !last.is_answer) { console.log(`  ${ref}: the last word is not our answer, not closed`); continue; }
-        if (hours(last.created_at) < minH) { console.log(`  ${ref}: answered ${hours(last.created_at)}h ago (< ${minH}h), not closed yet`); continue; }
-        if (dry) { console.log(`  ${ref}: WOULD resolve (answered ${hours(last.created_at)}h ago)`); continue; }
+        const blocked = autoCloseBlockedBecause(
+          { reference: ref, status: n.status, created_by: n.created_by }, last,
+          { minHours: minH, isQuestion: questions.has(ref) });
+        if (blocked) { console.log(`  ${ref}: ${blocked}`); continue; }
+        if (dry) { console.log(`  ${ref}: WOULD resolve (answered ${hoursSince(last.created_at)}h ago)`); continue; }
         await svc.resolve(ctx, Number(n.id), { status: 'RESOLVED', resolution: CLOSE_NOTE });
-        console.log(`  ${ref}: ANSWERED → RESOLVED (answered ${hours(last.created_at)}h ago)`);
+        console.log(`  ${ref}: ANSWERED → RESOLVED (answered ${hoursSince(last.created_at)}h ago)`);
       }
     };
 
@@ -183,7 +189,8 @@ async function status(db) {
   const rows = await db.query(
     `SELECT f.id, f.reference, f.status, f.kind, f.page_path, f.message, f.created_at, f.updated_at, u.name AS author,
             (SELECT count(*)::int FROM feedback_attachment a WHERE a.feedback_id = f.id) AS files,
-            lm.is_answer AS last_is_answer, lm.created_at AS last_at, lu.name AS last_by
+            lm.is_answer AS last_is_answer, lm.created_at AS last_at, lu.name AS last_by,
+            (lm.author_id = f.created_by) AS last_is_reporter
        FROM feedback f JOIN "user" u ON u.id = f.created_by
        LEFT JOIN LATERAL (SELECT m.author_id, m.is_answer, m.created_at FROM feedback_message m
                            WHERE m.feedback_id = f.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) lm ON true
@@ -193,7 +200,10 @@ async function status(db) {
   const counts = await db.query(`SELECT status, count(*)::int AS n FROM feedback GROUP BY status ORDER BY status`);
   console.log('ALL:', counts.map((c) => `${c.status} ${c.n}`).join(' · ') || 'none');
   for (const r of rows) {
-    const last = r.last_at ? ` | last word: ${r.last_is_answer ? 'our answer' : r.last_by} ${hours(r.last_at)}h ago` : '';
+    // FB-2026-019 / FB-2026-007: the client reports from a team account, so their own follow-up
+    // can carry the "answer" flag. Who wrote it is what the queue has to read.
+    const who = r.last_is_reporter ? `${r.last_by} (REPORTER — re-opened)` : r.last_is_answer ? 'our answer' : r.last_by;
+    const last = r.last_at ? ` | last word: ${who} ${hours(r.last_at)}h ago` : '';
     console.log(`${r.reference} | ${r.status} | ${r.kind} | ${r.page_path} | filed ${hours(r.created_at)}h ago by ${r.author} | ${r.files} file(s)${last}`);
     console.log(`    ${String(r.message).replace(/\s+/g, ' ').slice(0, 300)}`);
   }
