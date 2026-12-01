@@ -5860,7 +5860,9 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
   const [full, setFull] = useState<any>(student);
   const [batches, setBatches] = useState<any[]>([]);
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<string>(initialTab ?? 'fees');
+  // FB-2026-018 — the profile opens on Overview, the first tab of the client's order (a deep
+  // link that wants another tab still passes initialTab, e.g. the Admission Journey action).
+  const [tab, setTab] = useState<string>(initialTab ?? 'overview');
   const [showTransfer, setShowTransfer] = useState(false);
   const [showStatus, setShowStatus] = useState(false);
   const [addEnrol, setAddEnrol] = useState(false);
@@ -5955,11 +5957,19 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
   const ac = prof?.academics;
   const att = ac?.attendance;
   const fees = prof?.fees;
+  // FB-2026-018 (client, 28 Nov 2026) — the tab order he read out from his own document:
+  // "First, the overview, contact, family, address, ID & documents, education, academics …
+  // then course enrolment, fees, attendance." Fee Management used to lead the rail only
+  // because it was renamed into first place in Aug 2026, not because anyone asked for it.
+  // The rest of the rail (ID Card, Status & LMS, Syllabus, Placements, the journeys,
+  // Certificates, Report Cards) follows in its existing order.
   const TABS: Array<[string, string, string]> = [
-    ['fees', 'Fee Management', 'rupee'], ['overview', 'Overview', 'eye'], ['contact', 'Contact', 'phone'],
-    ['family', 'Family', 'users'], ['address', 'Address', 'note'], ['ids', 'ID & Documents', 'doc'], ['idcard', 'ID Card', 'award'],
-    ['education', 'Education', 'book'], ['academics', 'Academics', 'grid'], ['attendance', 'Attendance', 'check'],
-    ['status', 'Status & LMS', 'flag'], ['enrollments', 'Course Enrollment', 'grid'], ['learning', 'Syllabus', 'book'],
+    ['overview', 'Overview', 'eye'], ['contact', 'Contact', 'phone'],
+    ['family', 'Family', 'users'], ['address', 'Address', 'note'], ['ids', 'ID & Documents', 'doc'],
+    ['education', 'Education', 'book'], ['academics', 'Academics', 'grid'],
+    ['enrollments', 'Course Enrollment', 'grid'], ['fees', 'Fee Management', 'rupee'],
+    ['attendance', 'Attendance', 'check'],
+    ['idcard', 'ID Card', 'award'], ['status', 'Status & LMS', 'flag'], ['learning', 'Syllabus', 'book'],
     ['placements', 'Placements', 'target'],
     ['leadjourney', 'Lead Journey', 'target'],
     ['admission', 'Admission Journey', 'check'],

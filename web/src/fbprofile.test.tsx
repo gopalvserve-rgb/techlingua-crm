@@ -1,7 +1,8 @@
 /**
  * STUDENT PROFILE — creative Facebook-style shell (docs/dev/59). Proves on StudentDetailModal:
  *   1. the enlarged modal carries the FB shell (cover, avatar, KPI stats, left rail);
- *   2. the left rail lists the tabs and DEFAULTS to "Fee Management";
+ *   2. the left rail lists the tabs in the client's order (FB-2026-018) and DEFAULTS to
+ *      "Overview" - it used to lead with and open on "Fee Management";
  *   3. the header shows the student name + avatar initials + attendance/fees stat chips;
  *   4. a "Transfer student" action is offered; the Academics tab shows Branch Transfers.
  */
@@ -65,7 +66,8 @@ describe('Student profile — creative FB-style shell', () => {
     render(<StudentDetailModal student={PROFILE.student} onClose={() => undefined} onChanged={() => undefined} />);
     await waitFor(() => expect(get).toHaveBeenCalled());
     await flush();
-    expect(screen.getByText('Neha Verma')).toBeTruthy();
+    // the Overview tab (the first one since FB-2026-018) names the student too, so there are two
+    expect(screen.getAllByText('Neha Verma').length).toBeGreaterThan(0);
     // initials fallback (no photo)
     expect(document.querySelector('.fbp-avatar')!.textContent).toBe('NV');
     // stat chips: attendance % and outstanding (₹ Indian)
@@ -75,14 +77,33 @@ describe('Student profile — creative FB-style shell', () => {
     expect(within(stats).getByText('Outstanding')).toBeTruthy();
   });
 
-  it('defaults to the Fee Management tab (first in the rail)', async () => {
+  // FB-2026-018 (client, 28 Nov 2026): "First, the overview, contact, family, address, ID &
+  // documents, education, academics ... then course enrolment, fees, attendance."
+  it('lists the tabs in the order the client asked for and opens on Overview', async () => {
     render(<StudentDetailModal student={PROFILE.student} onClose={() => undefined} onChanged={() => undefined} />);
     await waitFor(() => expect(get).toHaveBeenCalled());
     await flush();
-    const fees = railBtn('Fee Management');
-    expect(fees).toBeTruthy();
-    expect(fees!.className).toContain('on');
+    const labels = [...document.querySelectorAll('.fbp-rail button')].map((b) => b.textContent);
+    expect(labels.slice(0, 10)).toEqual(['Overview', 'Contact', 'Family', 'Address', 'ID & Documents',
+      'Education', 'Academics', 'Course Enrollment', 'Fee Management', 'Attendance']);
+    const overview = railBtn('Overview');
+    expect(overview!.className).toContain('on');
+  });
+
+  it('Fee Management is still one click away and still shows the Collection Summary', async () => {
+    render(<StudentDetailModal student={PROFILE.student} onClose={() => undefined} onChanged={() => undefined} />);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await flush();
+    fireEvent.click(railBtn('Fee Management')!);
+    await flush();
     expect(screen.getByText('Collection Summary')).toBeTruthy();
+  });
+
+  it('a deep link still opens the tab it asks for (Admission Journey action)', async () => {
+    render(<StudentDetailModal student={PROFILE.student} initialTab="admission" onClose={() => undefined} onChanged={() => undefined} />);
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await flush();
+    expect(railBtn('Admission Journey')!.className).toContain('on');
   });
 
   it('offers a Transfer student action and shows Branch Transfers on Academics', async () => {
