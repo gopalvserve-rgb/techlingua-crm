@@ -5383,6 +5383,31 @@ export function StudentModal({ initial, onClose, onSaved }: { initial?: any; onC
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const up = (k: string, v: any) => setF((s: any) => ({ ...s, [k]: v }));
+  // FB-2026-022 (client, 30 Nov 2026) — "if you are giving an entry for manual … you give the
+  // option to select a course, then you give the option of fees plan discount … you have taken
+  // the fees plan, the course, the installment and down payment. This is an add new student."
+  // A manual student closes its fees on THIS form, through the SAME shared control that
+  // Admissions › New enrolment and Enroll-in-another-course use (useFeeConfig / FeeConfigFields
+  // / EnrolLevelPicker) and the same two calls: POST /students/:id/enrolments → POST
+  // /payment-plans. Off by default: a profile can still be added with no fees at all.
+  const cfg = useFeeConfig();
+  const [feeOn, setFeeOn] = useState(false);
+  const [lvl, setLvl] = useState<LevelSelection | null>(null);
+  const onLevels = (p: LevelSelection) => {
+    setLvl(p);
+    if (p.hasLevels) {
+      cfg.setFee(String((p.scope === 'level' ? p.netMinor : p.totalMinor) / 100));
+      if (p.scope === 'level') cfg.setDiscType('none');
+    }
+  };
+  /** Picking a Course fills the fee from the Course master (still editable) — the same thing
+   *  every other enrolment form does — and drops a level selection of the old course. */
+  const pickCourse = (cid: string) => {
+    up('course_id', cid);
+    setLvl(null);
+    const c = (ref.courses as any[]).find((x: any) => String(x.id) === String(cid));
+    cfg.setFee(c ? String((c.meta as any)?.fee ?? '') : '');
+  };
   // F7 (client 4 Sep) — Edit student shows the course the student is actually enrolled in: when the
   // profile itself has no course, prefill Branch › Vertical › Course from the LATEST enrolment.
   useEffect(() => {
@@ -5433,6 +5458,16 @@ export function StudentModal({ initial, onClose, onSaved }: { initial?: any; onC
       const missing = d.data_type === 'bool' ? !(raw === '1' || raw === 'true') : (raw === undefined || String(raw).trim() === '');
       if (d.required && missing) return setErr(`${d.label} is required.`);
     }
+    // FB-2026-022 — the fee set-up is checked BEFORE the student is written, so a bad plan can
+    // never leave a half-done record behind.
+    const wantFees = !isEdit && feeOn;
+    const levelWise = !!lvl?.hasLevels && lvl.scope === 'level';
+    if (wantFees) {
+      if (!f.course_id) return setErr('Pick the Course the fees are for, or switch the fee set-up off.');
+      if (lvl?.hasLevels && !lvl.levels.length) return setErr('Select at least one level of this course.');
+      if (!cfg.grossMinor) return setErr('Enter the course fee, or switch the fee set-up off.');
+      if (cfg.plan !== 'full' && !cfg.sched.balances) return setErr(cfg.sched.error || 'The instalments must total the net fee.');
+    }
     setBusy(true);
     const num = (v: any) => (v === '' || v == null ? null : Number(v));
     const body: any = {
@@ -5458,9 +5493,38 @@ export function StudentModal({ initial, onClose, onSaved }: { initial?: any; onC
       custom_fields: collectCf(cfDefs, (key) => cfVals[key]),
     };
     try {
-      if (isEdit) await api.patch(`/students/${initial.id}`, body);
-      else await api.post('/students', body);
-      toast(isEdit ? 'Student updated' : 'Student added');
+      if (isEdit) {
+        await api.patch(`/students/${initial.id}`, body);
+        toast('Student updated');
+      } else {
+        const st = await api.post<any>('/students', body);
+        // FB-2026-022 — enrol + fee plan in the SAME click, through the same two calls
+        // Enroll-in-another-course makes. The student is already saved, so a failure here is
+        // reported but never loses the profile.
+        if (wantFees && st?.id) {
+          try {
+            const enr = await api.post<any>(`/students/${st.id}/enrolments`, {
+              course_id: Number(f.course_id),
+              branch_id: num(f.branch_id), vertical_id: num(f.vertical_id),
+              fee_minor: lvl?.hasLevels ? lvl.totalMinor : cfg.grossMinor,
+              discount_type: levelWise ? undefined : cfg.discType,
+              discount_value: levelWise ? undefined : cfg.dv,
+              ...(lvl?.hasLevels ? { levels: lvl.levels, discount_scope: lvl.scope } : {}),
+              payment_plan: cfg.planIntent, start_date: cfg.start || null,
+            });
+            if (enr?.id) {
+              try {
+                await api.post('/payment-plans', feePlanBody(cfg, Number(enr.id)));
+                toast('Student added, enrolled in the course and the payment plan created.');
+              } catch (pe) {
+                toast(`Student added and enrolled; the payment plan was not created — ${(pe as Error).message}`, true);
+              }
+            } else toast('Student added and enrolled in the course.');
+          } catch (ee) {
+            toast(`Student added; the course fees were not set up — ${(ee as Error).message}`, true);
+          }
+        } else toast('Student added');
+      }
       onSaved?.(); onClose?.();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -5531,9 +5595,9 @@ export function StudentModal({ initial, onClose, onSaved }: { initial?: any; onC
               </select>
             </div>
             <div className="fld">
-              <label htmlFor="st-course">Course</label><MasterQuickAdd type="course" onAdded={(row) => up('course_id', String(row.id))} />
+              <label htmlFor="st-course">Course</label><MasterQuickAdd type="course" onAdded={(row) => pickCourse(String(row.id))} />
               <select id="st-course" className="ainp" value={f.course_id} disabled={!f.vertical_id}
-                onChange={(e) => up('course_id', e.target.value)}>
+                onChange={(e) => pickCourse(e.target.value)}>
                 <option value="">{f.vertical_id ? '— Select course —' : 'Choose a vertical first'}</option>
                 {cOpts.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -5555,6 +5619,36 @@ export function StudentModal({ initial, onClose, onSaved }: { initial?: any; onC
             {/* client 11 Nov 2026 — Training Mode (Training Mode master) on the student */}
             <TrainingModeField id="st-tmode" value={f.training_mode} onChange={(v) => up('training_mode', v)} disabled={busy} />
           </div>
+          {/* ------------------- FB-2026-022: course fees & payment plan --------------- */}
+          {/* Client, 30 Nov 2026: a student added BY HAND must offer the same course / fee plan /
+              discount / instalments / down payment as Admissions › New enrolment. Off by default
+              (a bare profile is still allowed); not offered on Edit — an existing student's fees
+              live on the profile's Course Enrollment tab, where a plan is re-set up without
+              disturbing the receipts already posted against it. */}
+          {!isEdit && (
+            <>
+              <div className="sec-title">Course fees &amp; payment plan</div>
+              <div className="form-grid">
+                <label className="chkline" style={{ gridColumn: '1 / -1' }}>
+                  <input type="checkbox" checked={feeOn} disabled={busy} data-testid="st-fees-toggle"
+                    onChange={(e) => setFeeOn(e.target.checked)} />
+                  <span>Enrol this student in the course above and set the fees now — discount, payment plan, instalments and down payment</span>
+                </label>
+                {feeOn && !f.course_id && (
+                  <div className="fld" style={{ gridColumn: '1 / -1' }} data-testid="st-fees-need-course">
+                    <div className="sub">Pick the Course above first — its fee comes from the Course master and stays editable here.</div>
+                  </div>
+                )}
+                {feeOn && f.course_id && (<>
+                  {/* a course that has levels: the levels carry the fee, so the fee box hides */}
+                  <EnrolLevelPicker courseId={String(f.course_id)} disabled={busy} onChange={onLevels} />
+                  <FeeConfigFields cfg={cfg} disabled={busy} showFee={!lvl?.hasLevels}
+                    hideDiscount={!!lvl?.hasLevels && lvl.scope === 'level'}
+                    capCtx={{ branch_id: Number(f.branch_id) || null, vertical_id: Number(f.vertical_id) || null, course_id: Number(f.course_id) || null }} />
+                </>)}
+              </div>
+            </>
+          )}
           {/* -------------------------------- Contact --------------------------------- */}
           <div className="sec-title">Contact</div>
           <div className="form-grid">
