@@ -29,6 +29,9 @@ export interface RefData {
   /** Call Disposition master (m_call_disposition, dev/139) — the outcome-of-a-call list. */
   callDispositions: Named[];
   budgets: Named[];
+  /** Tags master (m_tag) — FB-2026-024 (client, 30 Nov 2026): the values picked on a lead's
+   *  Tags field. Before that the master had no screen that used it. */
+  tags: Named[];
   /** UAT-R2 Batch A — masters that used to be hard-coded inline selects. */
   trainings: Named[];      // #5  Training mode
   visitPurposes: Named[];  // #18 Purpose of visit
@@ -52,7 +55,7 @@ export interface RefData {
 
 const EMPTY: RefData = {
   branches: [], verticals: [], pipelines: [], campaigns: [], sources: [], masterSources: [], stages: [],
-  users: [], statuses: [], courses: [], followupTypes: [], dispositions: [], callDispositions: [], budgets: [],
+  users: [], statuses: [], courses: [], followupTypes: [], dispositions: [], callDispositions: [], budgets: [], tags: [],
   trainings: [], visitPurposes: [], walkinStatuses: [], ticketCategories: [],
   courseTypes: [], courseLevels: [], deliveryModes: [], campaignTypes: [],
   states: [], cities: [],
@@ -87,7 +90,8 @@ export function RefDataProvider({ children }: { children: ReactNode }) {
       const [branches, verticals, pipelines, campaigns, sources, masterSources, users,
         statuses, courses, followupTypes, dispositions, budgets,
         trainings, visitPurposes, walkinStatuses, states, cities, ticketCategories, stages,
-        courseTypes, courseLevels, deliveryModes, campaignTypes, callDispositions, stageTypes] = await Promise.all([
+        courseTypes, courseLevels, deliveryModes, campaignTypes, callDispositions, stageTypes,
+        tags] = await Promise.all([
         safe(can('branch.read'), () => api.get<Named[]>('/branches'), []),
         safe(can('vertical.read'), () => api.get<Named[]>('/verticals'), []),
         safe(can('pipeline.read'), () => api.get<Named[]>('/pipelines'), []),
@@ -118,11 +122,13 @@ export function RefDataProvider({ children }: { children: ReactNode }) {
         safe(can('master.read'), () => api.get<Named[]>('/masters/call_disposition'), []),
         // Stage Type master (client, Oct 2026) — the pipeline stage editors' Stage Type select.
         safe(can('master.read'), () => api.get<Named[]>('/masters/stage_type'), []),
+        // Tags master (m_tag) — FB-2026-024: the lead sheet's Tags field picks from here.
+        safe(can('master.read'), () => api.get<Named[]>('/masters/tag'), []),
       ]);
       if (dead) return;
       setData({
         branches, verticals, pipelines, campaigns, sources, masterSources, users,
-        statuses, courses, followupTypes, dispositions, callDispositions, budgets,
+        statuses, courses, followupTypes, dispositions, callDispositions, budgets, tags,
         trainings, visitPurposes, walkinStatuses, states, cities, ticketCategories, stages,
         courseTypes, courseLevels, deliveryModes, campaignTypes, stageTypes,
         loaded: true, reload: () => setTick((t) => t + 1),

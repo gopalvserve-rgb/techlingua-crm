@@ -169,6 +169,19 @@ export class LeadsController {
     return this.leads.update(id, dto, u.id, s);
   }
 
+  // FB-2026-024 (client, 30 Nov 2026) — the lead's WORKING fields (temperature, priority,
+  // status, next follow-up, tags and the call disposition) are open to EVERY user who can see
+  // the lead, so a counsellor works the lead without being handed `lead.update`; name / phone /
+  // source / the Branch › Vertical path stay behind lead.update. Same rule as History/notes.
+  // The service whitelists the keys, so nothing else in the body can be saved from here.
+  @Patch(':id/work-fields') @RequirePermission('lead.read') @ScopedEntity('lead')
+  updateWorkFields(
+    @Param('id', ParseIntPipe) id: number, @Body() dto: Record<string, unknown>,
+    @CurrentUser() u: U, @CurrentScope() s: ResolvedScope,
+  ) {
+    return this.leads.updateWorkFields(id, dto ?? {}, u.id, s);
+  }
+
   // UAT-R3 #23 — reassign a lead's owner. Gated on `lead.assign` (a manager giving a lead
   // to someone), distinct from `lead.update`. Writes the 'assign' activity + audit entry.
   @Post(':id/reassign') @RequirePermission('lead.assign') @ScopedEntity('lead')

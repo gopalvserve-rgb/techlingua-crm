@@ -111,6 +111,8 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
   const [convert, setConvert] = useState(false);   // Phase 2 — convert this lead to a student
   const [rfText, setRfText] = useState('');        // Red Flag tab — continue the conversation
   const [rfList, setRfList] = useState<any[] | null>(null); // Red Flag conversation (GET /leads/:id/red-flags)
+  // FB-2026-024 — which WORKING field is saving right now (they save one at a time, no Save button)
+  const [working, setWorking] = useState<string | null>(null);
   const canFlag = can('lead.flag');
   const [extra, setExtra] = useState<Record<string, Named[]>>({});
   const [cfDefs, setCfDefs] = useState<CfDef[]>([]); // lead custom-field definitions (Aug 2026)
@@ -176,6 +178,21 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
   };
 
+  // FB-2026-024 (client, 30 Nov 2026) — the lead's WORKING fields (Temperature, Priority,
+  // Status, Next follow-up, Call disposition, Tags) are editable WITHOUT clicking Edit and
+  // without `lead.update`: "I don't have to give the permission of the edit to the
+  // sub-counsellor … but he has to work on temperature, priority, status, next follow up,
+  // call dispositions". Each one saves the moment it changes (PATCH /leads/:id/work-fields,
+  // gated on lead.read) — the identity fields (name, phone, source, path) still need Edit.
+  const saveWork = async (patch: Record<string, unknown>, what: string) => {
+    setWorking(what);
+    try {
+      await api.patch(`/leads/${lead.id}/work-fields`, patch);
+      setSaved(`${what} saved & logged`);
+      await load(); onChanged?.();
+    } catch (e: any) { toast(e.message, true); } finally { setWorking(null); }
+  };
+
   const addNote = async () => {
     if (!noteText.trim()) return;
     try {
@@ -236,6 +253,29 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
     </select>
   );
 
+  /** FB-2026-024 — a WORKING-field select: always live (no Edit mode, no `lead.update`) and
+   *  saved the moment it changes. Reads the saved lead, never the `edits` draft. */
+  const wsel = (k: string, opts: Array<{ id: number; name: string }>, what: string, allowEmpty = true) => (
+    <select data-testid={`work-${k}`} value={(lead[k] as any) ?? ''} disabled={!!working || busy}
+      onChange={(e) => saveWork({ [k]: e.target.value ? Number(e.target.value) : null }, what)}>
+      {allowEmpty && <option value="">—</option>}
+      {opts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+    </select>
+  );
+  /** A stored timestamp as the local value a <input type="datetime-local"> wants. Built from
+   *  the LOCAL parts (never toISOString, which would shift an IST evening to the day before). */
+  const dtLocal = (s?: string | null) => {
+    if (!s) return '';
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return '';
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+  // FB-2026-024 (a) — the Tags master (Masters › Tags) finally has a home on the lead.
+  const tagIds: number[] = ((lead.tags as any[]) ?? []).map((t: any) => Number(t.id));
+  const tagName = (id: number) => ((lead.tags as any[]) ?? []).find((t: any) => Number(t.id) === id)?.name
+    ?? ref.tags.find((t) => Number(t.id) === id)?.name ?? `Tag #${id}`;
+
   // dev/95 item 5 — editable Branch › Vertical › Pipeline › Campaign (re-parent) in the edit
   // form. Only offered in edit mode with lead.transfer; the strict cascade mirrors the Transfer
   // modal. Children reset (null) when a parent changes; a saved Campaign drives the re-parent.
@@ -292,6 +332,11 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
               {lead.is_red_flagged
                 ? <span className="bdg b-red" title="Red flagged"><Ic k="flag" w={2} /> Red flag</span>
                 : null}
+              {/* FB-2026-024 (a) — the lead's Tags, so they are visible the moment the lead opens
+                  (they are added / removed on the Tags field under Lead details). */}
+              {((lead.tags as any[]) ?? []).map((t: any) => (
+                <span className="bdg b-indigo" key={`hdr-tag-${t.id}`} data-testid={`head-tag-${t.id}`} title="Tag">{t.name}</span>
+              ))}
             </div>
           </div>
           <button className="x" onClick={onClose}><Ic k="x" /></button>
@@ -426,15 +471,18 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
               <div className="f"><label>Budget{mlink('budget', 'budget_id')}</label><div className="iv">
                 {ref.budgets.length || extra['budget_id']?.length ? sel('budget_id', withExtra('budget_id', ref.budgets)) : <span>—</span>}
               </div></div>
+              {/* FB-2026-024 (b) — Temperature / Priority / Status / Next follow-up / Call
+                  disposition are the counsellor's DAILY fields: live without Edit, saved on
+                  change. The identity fields above still need Edit (lead.update). */}
               <div className="f"><label>Temperature</label><div className="iv">
-                <select value={ed('temperature') ?? ''} disabled={!canUpdate}
-                  onChange={(e) => setEdits((x) => ({ ...x, temperature: e.target.value || null }))}>
+                <select data-testid="work-temperature" value={lead.temperature ?? ''} disabled={!!working || busy}
+                  onChange={(e) => saveWork({ temperature: e.target.value || null }, 'Temperature')}>
                   <option value="">—</option><option value="hot">Hot</option><option value="warm">Warm</option><option value="cold">Cold</option>
                 </select>
               </div></div>
               <div className="f"><label>Priority</label><div className="iv">
-                <select value={ed('priority') ?? 'med'} disabled={!canUpdate}
-                  onChange={(e) => setEdits((x) => ({ ...x, priority: e.target.value }))}>
+                <select data-testid="work-priority" value={lead.priority ?? 'med'} disabled={!!working || busy}
+                  onChange={(e) => saveWork({ priority: e.target.value }, 'Priority')}>
                   <option value="low">Low</option><option value="med">Medium</option><option value="high">High</option>
                 </select>
               </div></div>
@@ -449,15 +497,58 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
                   : <span>{lead.stage_name || '—'}</span>}
               </div></div>
               <div className="f"><label>Status{mlink('status', 'status_id')}</label><div className="iv">
-                {ref.statuses.length || extra['status_id']?.length ? sel('status_id', withExtra('status_id', ref.statuses), false) : <span>{lead.status_name || '—'}</span>}
+                {ref.statuses.length || extra['status_id']?.length
+                  ? wsel('status_id', withExtra('status_id', ref.statuses), 'Status', false)
+                  : <span>{lead.status_name || '—'}</span>}
               </div></div>
+              {/* FB-2026-024 (b) — Next follow-up was display-only here; a counsellor has to be
+                  able to push it without the Edit permission. */}
               <div className="f"><label>Next follow-up</label><div className="iv">
-                <span>{fmtDT(lead.next_follow_up_at)}</span><Ic k="cal" />
+                <input type="datetime-local" data-testid="work-next-follow-up" disabled={!!working || busy}
+                  value={dtLocal(lead.next_follow_up_at)}
+                  onChange={(e) => saveWork({ next_follow_up_at: e.target.value ? new Date(e.target.value).toISOString() : null }, 'Next follow-up')} />
               </div></div>
-              {/* Calling CRM (dev/139) — the lead's last call disposition (read-only; set via the
-                  Start Calling queue or the leads-list "Log disposition" control). */}
+              {/* Calling CRM (dev/139) — the lead's last call disposition. FB-2026-024 (b): it is
+                  now set from here too (it was read-only, settable only from the Start Calling
+                  queue or the leads-list control, both of which need lead.update). */}
               <div className="f"><label>Last call disposition</label><div className="iv">
-                <span>{lead.last_call_disposition_name || '—'}{lead.last_call_disposition_at ? ` · ${fmtDT(lead.last_call_disposition_at)}` : ''}</span>
+                {ref.callDispositions?.length
+                  ? <select data-testid="work-call-disposition" value={lead.last_call_disposition_id ?? ''} disabled={!!working || busy}
+                      onChange={(e) => saveWork({ call_disposition_id: e.target.value ? Number(e.target.value) : null }, 'Call outcome')}>
+                      <option value="">—</option>
+                      {ref.callDispositions.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                  : <span>{lead.last_call_disposition_name || '—'}</span>}
+                {lead.last_call_disposition_at
+                  ? <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--muted)' }}>{fmtDT(lead.last_call_disposition_at)}</span>
+                  : null}
+              </div></div>
+              {/* FB-2026-024 (a) — TAGS. The values added in Masters › Tags live HERE on the lead:
+                  one chip each, × takes a tag off, the picker puts one on. Saved straight away. */}
+              <div className="f s2" data-testid="lead-tags"><label>Tags</label><div className="iv"
+                style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                {tagIds.length === 0 && <span style={{ color: 'var(--muted)' }}>No tags on this lead yet</span>}
+                {tagIds.map((id) => (
+                  <span className="bdg b-indigo" key={id} data-testid={`lead-tag-${id}`}>
+                    {tagName(id)}
+                    <a role="button" title={`Take "${tagName(id)}" off this lead`}
+                      style={{ marginLeft: 6, cursor: 'pointer', fontWeight: 700 }}
+                      onClick={() => { if (!working && !busy) saveWork({ tag_ids: tagIds.filter((t) => t !== id) }, 'Tags'); }}>×</a>
+                  </span>
+                ))}
+                {ref.tags.filter((t) => !tagIds.includes(Number(t.id))).length > 0 && (
+                  <select data-testid="work-add-tag" value="" disabled={!!working || busy}
+                    onChange={(e) => { const v = Number(e.target.value); if (v) saveWork({ tag_ids: [...tagIds, v] }, 'Tags'); }}>
+                    <option value="">＋ Add a tag…</option>
+                    {ref.tags.filter((t) => !tagIds.includes(Number(t.id)))
+                      .map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                  </select>
+                )}
+                {ref.tags.length === 0 && (
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                    Add the tags you want under Administration &rsaquo; Masters &rsaquo; Tags first.
+                  </span>
+                )}
               </div></div>
             </div>
           </div>

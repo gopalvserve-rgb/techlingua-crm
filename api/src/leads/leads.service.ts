@@ -155,6 +155,16 @@ const LEAD_UPDATABLE = [
   'next_follow_up_at', 'custom_fields', 'is_active',
 ] as const;
 
+/**
+ * FB-2026-024 (client, 30 Nov 2026) — the lead's WORKING fields. A counsellor keeps these
+ * current every single day, but `lead.update` also opens the lead's IDENTITY (name, phone,
+ * source, the Branch › Vertical path), which the client will not hand to a counsellor
+ * ("he won't make a mistake in the number, the name, the source"). So these are writable
+ * through PATCH /leads/:id/work-fields by anyone who can SEE the lead — the same rule
+ * History/notes already follows (client, 10 Nov 2026). Anything else in the body is ignored.
+ */
+const LEAD_WORK_FIELDS = ['temperature', 'priority', 'status_id', 'next_follow_up_at', 'tag_ids'] as const;
+
 const LEAD_SELECT = `
   SELECT l.id, l.full_name, l.phone, l.email, l.alt_phone, l.whatsapp_phone, l.dob,
          l.priority, l.temperature, l.score,
@@ -465,7 +475,14 @@ export class LeadsService {
       [id],
     );
     const redFlags = await this.redFlags(id);
-    return { ...lead, stages, activities, follow_ups: followUps, red_flags: redFlags };
+    // FB-2026-024 (client, 30 Nov 2026) — the Tags master value(s) on this lead. lead_tag has
+    // existed since Sprint 1 but only the ingestion worker ever wrote it, so a tag created in
+    // Masters › Tags never appeared anywhere on a lead ("where does this tag lie in the lead?").
+    const tags = await this.db.query(
+      `SELECT t.id, t.name FROM lead_tag lt JOIN m_tag t ON t.id = lt.tag_id
+        WHERE lt.lead_id = $1 ORDER BY t.name`, [id],
+    );
+    return { ...lead, stages, activities, follow_ups: followUps, red_flags: redFlags, tags };
   }
 
   activities(leadId: number) {
@@ -1195,13 +1212,37 @@ export class LeadsService {
       set(col, val as unknown);
       if (String(before[col] ?? '') !== String(dto[col] ?? '')) fieldChanges[col] = { from: before[col], to: dto[col] };
     }
+    // FB-2026-024 (client, 30 Nov 2026) — TAGS. `tag_ids` is the FULL list the lead should end
+    // with (an empty array clears them), so one PATCH both tags and un-tags. Resolved here and
+    // applied inside the same transaction as the rest of the save, with a field_change entry so
+    // the timeline shows who tagged the lead and when.
+    let tagPlan: { add: number[]; remove: number[] } | null = null;
+    if (dto.tag_ids !== undefined) {
+      const want = [...new Set((Array.isArray(dto.tag_ids) ? dto.tag_ids : [])
+        .map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+      if (want.length) {
+        const known = await this.db.query<{ id: string }>(
+          `SELECT id FROM m_tag WHERE id = ANY($1::bigint[]) AND org_id = $2
+             AND is_active AND deleted_at IS NULL`, [want, org]);
+        if (known.length !== want.length) throw new BadRequestException('unknown tag');
+      }
+      const had = await this.db.query<{ tag_id: string }>(
+        `SELECT tag_id FROM lead_tag WHERE lead_id = $1`, [id]);
+      const hadIds = had.map((r) => Number(r.tag_id));
+      const add = want.filter((t) => !hadIds.includes(t));
+      const remove = hadIds.filter((t) => !want.includes(t));
+      if (add.length || remove.length) {
+        tagPlan = { add, remove };
+        fieldChanges['tag_ids'] = { from: hadIds, to: want };
+      }
+    }
     if (Object.keys(fieldChanges).length) activities.push({ type: 'field_change', from: null, to: fieldChanges });
 
     // DEF-QA4-04: a PATCH where every provided value equals the current one is a
     // 200 no-op returning the current entity (kanban drag-to-same-column,
     // double-save). 400 stays reserved for a body with nothing recognisable.
-    if (!sets.length && !dto.note) {
-      const recognised = ['stage_id', 'status_id', 'owner_id', 'team_id', 'source_id', 'note', ...LEAD_UPDATABLE];
+    if (!sets.length && !dto.note && !tagPlan) {
+      const recognised = ['stage_id', 'status_id', 'owner_id', 'team_id', 'source_id', 'note', 'tag_ids', ...LEAD_UPDATABLE];
       const touched = recognised.some((k) => dto[k] !== undefined);
       if (!touched) throw new BadRequestException('nothing to update');
       return before;
@@ -1228,6 +1269,17 @@ export class LeadsService {
           `INSERT INTO lead_activity (lead_id, org_id, branch_id, actor_id, type, note)
            VALUES ($1,$2,$3,$4,'note',$5)`, [id, org, before.branch_id, actorId, String(dto.note)],
         );
+      }
+      // FB-2026-024 — apply the tag diff in the same transaction as the field save.
+      if (tagPlan) {
+        if (tagPlan.remove.length) {
+          await c.query(`DELETE FROM lead_tag WHERE lead_id = $1 AND tag_id = ANY($2::bigint[])`,
+            [id, tagPlan.remove]);
+        }
+        for (const t of tagPlan.add) {
+          await c.query(`INSERT INTO lead_tag (lead_id, tag_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+            [id, t]);
+        }
       }
 
       // Sprint 3 — SLA/TAT inside the SAME transaction as the change that caused it, so
@@ -1263,6 +1315,30 @@ export class LeadsService {
       await this.notifyAssigned(id, Number(dto.owner_id), 'assigned');
     }
     return { ...saved, ...(rescored ?? {}) };
+  }
+
+  /**
+   * FB-2026-024 (client, 30 Nov 2026) — save only the lead's WORKING fields (see
+   * LEAD_WORK_FIELDS): temperature, priority, status, next follow-up, tags, and the call
+   * disposition. Open to anyone who can SEE the lead, so a counsellor without `lead.update`
+   * can still work the lead day to day; the identity fields are simply not in the whitelist,
+   * so no body can smuggle a name or phone change through here. Everything goes through the
+   * SAME update()/logCallDisposition() paths, so activities, SLA, scoring and audit are
+   * identical to an edit made with full permission.
+   */
+  async updateWorkFields(id: number, dto: Record<string, unknown>, actorId: number, scope: ResolvedScope) {
+    const patch: Record<string, unknown> = {};
+    for (const k of LEAD_WORK_FIELDS) if (dto[k] !== undefined) patch[k] = dto[k];
+    const logDisposition = dto.call_disposition_id !== undefined;
+    if (!Object.keys(patch).length && !logDisposition) throw new BadRequestException('nothing to update');
+    if (Object.keys(patch).length) await this.update(id, patch, actorId, scope);
+    if (logDisposition) {
+      return this.logCallDisposition(id, {
+        call_disposition_id: dto.call_disposition_id as number | null,
+        note: (dto.note as string | null) ?? null,
+      }, actorId);
+    }
+    return this.get(id);
   }
 
   /**
