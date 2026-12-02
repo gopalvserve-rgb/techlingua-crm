@@ -262,6 +262,15 @@ a{color:inherit;text-decoration:none}
 .lrow .gr{overflow:hidden}
 .lrow .t1,.lrow .t2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .lrow .t2 span{white-space:nowrap}
+/* FB-2026-026 (client, 28 Nov 2026) — "the lead is hiding, it's a glitch".
+   DEF-UI-SCROLL above gave .gr min-width:0 so a long row could never widen its card. In the
+   THIRD-WIDTH dashboard cards the opposite then happened: the tick box, the four contact
+   icons, the temperature badge and the date add up to the whole row, .gr shrank to ~2px and
+   the lead's name and number disappeared completely while everything else stayed. The text
+   group now keeps a readable minimum and the row WRAPS when there is not enough space —
+   nothing is ever squeezed out of sight. A row that already fits looks exactly as before. */
+.lrow{flex-wrap:wrap;row-gap:6px}
+.lrow .gr{flex:1 1 150px;min-width:150px}
 .cqa{display:inline-flex;gap:3px;align-items:center;vertical-align:middle}
 .cqa-ic{width:22px;height:22px;border-radius:6px;display:inline-grid;place-items:center;color:var(--text-muted);background:var(--surface-2);border:1px solid var(--border);flex:none;cursor:pointer;padding:0;transition:.13s}
 .cqa-ic:hover{color:var(--primary);border-color:var(--primary)}

@@ -459,7 +459,9 @@ function TeamStatusCard({ sp, scopeKey }: { sp: Record<string, string>; scopeKey
 
 function DashOverview() {
   const { openLead, openNotes, refreshTick, go, bump } = useScreen();
-  const { me } = useAuth();
+  const { me, can } = useAuth();
+  // FB-2026-026 (b) — same gate the Leads list uses for the Cloud API chat button.
+  const canChat = can('message.read');
   // Global scope (top-bar selector) narrows the dashboard within the caller's RBAC scope.
   // The /dashboard endpoint ANDs these ids on top of the ScopeResolver, so they can only
   // ever narrow — never widen — what the user is allowed to see.
@@ -569,8 +571,11 @@ function DashOverview() {
       <div className="row2" style={{ gridTemplateColumns: '1fr 1fr 1fr' }}>
         {/* #14 — a REAL, actionable Today's Follow-ups widget: open the lead, mark done
             (with the #13 confirm), overdue highlighted. Click the header to open the list. */}
+        {/* FB-2026-026 (b) — "it should be everywhere": the WhatsApp Cloud API chat button that
+            FB-2026-006 (c) put on a lead row belongs on the dashboard rows too. */}
         <TodayFollowupCard rows={today.data ?? []} count={fu?.due_today ?? 0} onChanged={bump}
-          onOpenList={() => go('dash', 'todayfollowups')} />
+          onOpenList={() => go('dash', 'todayfollowups')}
+          onWaCloud={canChat ? (f) => go('engage', 'inbox', { phone: String(f.lead_whatsapp_phone || f.lead_phone || '') }) : undefined} />
         {/* #13(c) — the My Tasks summary card opens the full My Tasks list on click. */}
         <MyTaskCard rows={mine.data ?? []} more={`${fu?.my_open ?? 0} open`}
           onOpenList={() => go('dash', 'mytasks')} />
@@ -628,7 +633,9 @@ function DashOverview() {
       {/* FB-2026-008 (client, 24 Nov) — "put serial number and check box here": a list key makes this a
           full list (# column, row checkboxes, Columns chooser with arranging). */}
       <TableCard title={personal ? 'My recent leads' : 'Recent leads'} more="View pipeline" cols={LEAD_COLS} listKey="dash-recent-leads"
-        rows={(recent.data?.rows ?? []).map((l) => leadRow(l, openLead, openNotes))}
+        rows={(recent.data?.rows ?? []).map((l) => leadRow(l, openLead, openNotes, undefined,
+          // FB-2026-026 (b) — the WhatsApp Cloud API chat button on the dashboard's lead rows too.
+          canChat ? (x) => go('engage', 'inbox', { phone: String(x.whatsapp_phone || x.phone || '') }) : undefined))}
         empty="No leads yet — add your first lead or connect a source"
         onRowClick={(i) => openLead(Number(recent.data!.rows[i].id))} />
     </>
@@ -793,7 +800,11 @@ function MyTaskCard({ rows, more, title = 'My Tasks', empty, onOpenList }: { row
  * Shared by the dashboard card and the standalone Today's Follow-ups screen — same rows,
  * same scope (the API already scope-filters `/follow-ups?due=today`).
  */
-function FollowupRows({ rows, onChanged, empty }: { rows: any[]; onChanged: () => void; empty?: string }) {
+function FollowupRows({ rows, onChanged, empty, onWaCloud }: {
+  rows: any[]; onChanged: () => void; empty?: string;
+  /** FB-2026-026 (b) — WhatsApp Cloud API chat from a follow-up row, same as on a lead row. */
+  onWaCloud?: (f: any) => void;
+}) {
   const { openLead, openNotes } = useScreen();
   const { can } = useAuth();
   const canEdit = can('followup.update');
@@ -814,16 +825,26 @@ function FollowupRows({ rows, onChanged, empty }: { rows: any[]; onChanged: () =
         return (
           <div className={`lrow${overdue ? ' row-err' : ''}`} key={f.id}>
             <div className="chk" onClick={() => canEdit && setConfirmDone(f)} title={canEdit ? 'Mark done' : 'Read-only'} />
-            <div className="gr" style={{ cursor: 'pointer' }} onClick={() => openLead(f.lead_id)}>
-              <div className="t1">{f.type_name || 'Follow-up'} — {f.lead_name}</div>
+            {/* FB-2026-026 (a) — the LEAD is what the row is about, so its name leads the line
+                and its number sits right under it. In the narrow dashboard card the icons, the
+                temperature badge and the date used to take the whole row and squeeze this block
+                to nothing (`.lrow .gr` is flex:1/min-width:0), so the client saw a follow-up with
+                no name and no number at all. The row now wraps instead of crushing the name
+                (see `.lrow` in index.css). */}
+            <div className="gr" style={{ cursor: 'pointer' }} onClick={() => openLead(f.lead_id)}
+              data-testid="followup-lead">
+              <div className="t1">{f.lead_name || 'Lead'} — {f.type_name || 'Follow-up'}</div>
               <div className="t2">
-                {f.course_name || '—'}
+                {f.lead_phone ? <span className="mono">{f.lead_phone}</span> : 'No number'}
+                {f.course_name ? ` · ${f.course_name}` : ''}
                 {f.temperature ? ` · ${capFirst(f.temperature)}` : ''}
                 {overdue ? <span style={{ color: 'var(--danger)', fontWeight: 600 }}> · overdue</span> : ''}
               </div>
             </div>
             <ContactQuickActions phone={f.lead_phone} whatsapp={f.lead_whatsapp_phone}
-              onNote={() => (openNotes ? openNotes(f.lead_id) : openLead(f.lead_id, 'edit', 'notes'))} />
+              onNote={() => (openNotes ? openNotes(f.lead_id) : openLead(f.lead_id, 'edit', 'notes'))}
+              flagged={!!f.is_red_flagged}
+              onWaCloud={onWaCloud ? () => onWaCloud(f) : undefined} />
             <TempBadge temperature={f.temperature} score={f.score} />
             <span className="rt" style={overdue ? { color: 'var(--danger)' } : undefined}>{fmtDT(f.scheduled_at)}</span>
           </div>
@@ -839,7 +860,9 @@ function FollowupRows({ rows, onChanged, empty }: { rows: any[]; onChanged: () =
   );
 }
 
-function TodayFollowupCard({ rows, count, onChanged, onOpenList }: { rows: any[]; count: number; onChanged: () => void; onOpenList?: () => void }) {
+function TodayFollowupCard({ rows, count, onChanged, onOpenList, onWaCloud }: {
+  rows: any[]; count: number; onChanged: () => void; onOpenList?: () => void; onWaCloud?: (f: any) => void;
+}) {
   return (
     <div className="card">
       <div className="card-head">
@@ -849,7 +872,7 @@ function TodayFollowupCard({ rows, count, onChanged, onOpenList }: { rows: any[]
               onClick={onOpenList}>{`${count} due ›`}</span>
           : <span className="more">{count} due</span>}
       </div>
-      <FollowupRows rows={rows} onChanged={onChanged} empty="No follow-ups due today" />
+      <FollowupRows rows={rows} onChanged={onChanged} empty="No follow-ups due today" onWaCloud={onWaCloud} />
     </div>
   );
 }

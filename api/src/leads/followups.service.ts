@@ -140,6 +140,10 @@ const FU_SELECT = `
          (${TASK_STATUS_EFF_SQL}) AS task_status_eff,
          (${entityLabelCaseSql('f.entity_type', 'f.entity_id')}) AS entity_label,
          l.full_name AS lead_name, l.phone AS lead_phone, l.temperature, l.score,
+         -- FB-2026-026 (client, 28 Nov 2026) — a follow-up row offers the same contact
+         -- actions as a lead row (WhatsApp Web, WhatsApp Cloud API chat, red flag), so it
+         -- needs the same three lead columns the Leads list selects.
+         l.whatsapp_phone AS lead_whatsapp_phone, l.is_red_flagged,
          co.name AS course_name, st.name AS stage_name,
          -- Client Aug 2026 (#2) — task carries its OWN branch/vertical; fall back to the lead's
          -- path when unset. The effective id is exposed so the Edit form prefills consistently.
