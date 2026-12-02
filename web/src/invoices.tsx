@@ -475,7 +475,7 @@ export function FinanceDashboard() {
           empty="No collections in range" />
       </div>
       <TableCard title="Recent receipts" icon="rupee"
-        cols={['Receipt', 'Student', 'Enrolment', 'Amount', 'Mode', 'Received', 'Branch']}
+        cols={['Receipt', 'Student', 'Enrolment', 'Paid Amount', 'Mode', 'Received', 'Branch']}
         empty="No receipts yet"
         rows={(data?.recent_receipts ?? []).map((r: any): Cell[] => [
           { node: <b className="mono">{r.receipt_no}</b> }, r.lead_name, { mono: r.enrolment_no },

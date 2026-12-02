@@ -5898,7 +5898,7 @@ function SiblingsSection({ studentId, branchId, verticalId, canEdit }: { student
 // Course · Level · Total Fee · Net Fee · Fee Plan · Due Fee · Status), matching the Fee Management
 // dues list; a few list-specific extras (Batch, Enrolled, LMS, Amount, Mode, Received, Actions) follow.
 const ENROL_COL_LABELS = ['Roll Number', 'Enrolment Number', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Payment Status', 'Status', 'Batch', 'Enrolled', 'LMS', 'Actions'];
-const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Status', 'Amount', 'Mode', 'Received', 'Date', 'Actions'];
+export const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Status', 'Paid Amount', 'Mode', 'Received', 'Date', 'Actions'];
 
 export function StudentDetailModal({ student, onClose, onChanged, onEdit, initialTab }: { student: any; onClose: () => void; onChanged: () => void; onEdit?: (s: any) => void; initialTab?: string }) {
   const { can } = useAuth();

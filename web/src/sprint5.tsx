@@ -1932,7 +1932,7 @@ export function FeeCollection() {
         empty="No payments recorded yet" />
       <TableCard
         title="Fee Receipt Records" icon="rupee"
-        cols={['Receipt', 'Student', 'Enrolment', 'Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
+        cols={['Receipt', 'Student', 'Enrolment', 'Paid Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
         empty="No payments recorded yet"
         rows={rows.map((r): Cell[] => {
           const reversed = r.reversal_status === 'reversed';

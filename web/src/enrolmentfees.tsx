@@ -384,7 +384,7 @@ export function FeeLedgerModal({ enrolment: e, onClose, onChanged }: { enrolment
           <div><span className="kl">Balance</span><span className="kvv">{fmtINR(Number(e.balance_minor ?? 0))}</span></div>
         </div>
         <TableCard title="Payments received" icon="list" serial
-          cols={['Receipt', 'Received Date', 'Payment Mode', 'Reference', 'Amount', 'Due After Payment', 'Status', 'Actions']}
+          cols={['Receipt', 'Received Date', 'Payment Mode', 'Reference', 'Paid Amount', 'Due After Payment', 'Status', 'Actions']}
           empty="No payments received yet."
           rows={rows.map((r): Cell[] => {
             const reversed = r.reversal_status === 'reversed';
