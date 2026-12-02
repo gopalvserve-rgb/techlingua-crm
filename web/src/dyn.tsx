@@ -3107,6 +3107,39 @@ const PRIORITY_LABEL: Record<string, string> = { low: 'Low', med: 'Medium', high
 
 const OP_LABEL: Record<string, string> = { equals: '=', not_equals: '≠', contains: 'contains', in: 'in' };
 
+/**
+ * FB-2026-032 (client, 30 Nov 2026) — "the campaign has three counsellors, the leads only go
+ * to two of them, I don't know why."
+ *
+ * THREE different switches take an agent out of the round-robin, and this screen only ever
+ * showed one of them. The distribution engine (api/src/ingestion/lead-ingestion.service.ts →
+ * resolvePool) skips an agent when:
+ *   1. the campaign has them paused — campaign_agent_pause (the Pause button below);
+ *   2. the USER's own lead-assignment switch is off — user.lead_assignment_enabled = FALSE,
+ *      set on Administration › Users › the agent's row, and it applies to EVERY campaign;
+ *   3. the user is deactivated or gone — user.status <> 'active'.
+ * (2) and (3) were invisible here, so an agent who could never receive a lead looked exactly
+ * like one in the rotation. Returns null when the agent IS in the rotation.
+ */
+export function agentOutOfRotation(
+  user: { status?: string; lead_assignment_enabled?: boolean; [k: string]: unknown } | undefined | null,
+  isPaused: boolean,
+): { badge: string; why: string } | null {
+  if (isPaused) {
+    return { badge: 'Paused', why: 'Paused on this campaign — press Resume to put them back in the rotation.' };
+  }
+  if (!user) {
+    return { badge: 'No such user', why: 'This user no longer exists — edit the campaign and take them out of the agent list.' };
+  }
+  if (user.status === 'disabled') {
+    return { badge: 'User deactivated', why: 'This user is deactivated on Administration › Users, so no campaign can hand them a lead.' };
+  }
+  if (user.lead_assignment_enabled === false) {
+    return { badge: 'Lead assignment off', why: 'Lead assignment is switched OFF for this user on Administration › Users — they are skipped in EVERY campaign, not only this one.' };
+  }
+  return null;
+}
+
 export function CampaignView({ campaign, leadCount, onClose, onChanged }: { campaign: any; leadCount: number; onClose: () => void; onChanged?: () => void }) {
   const ref = useRef_();
   const { can } = useAuth();
@@ -3130,15 +3163,25 @@ export function CampaignView({ campaign, leadCount, onClose, onChanged }: { camp
   };
   const managerIds: number[] = Array.isArray(campaign.manager_user_ids) ? (campaign.manager_user_ids as number[]).map(Number) : [];
   const agentIds: number[] = Array.isArray(dist.agent_user_ids) ? (dist.agent_user_ids as number[]).map(Number) : [];
-  const activeCount = agentIds.filter((id) => !paused.has(id)).length;
+  // FB-2026-032 — an agent is out of the rotation for THREE different reasons, not just Pause.
+  const outOf = (id: number) => agentOutOfRotation(ref.users.find((u) => Number(u.id) === id), paused.has(id));
+  const activeCount = agentIds.filter((id) => !outOf(id)).length;
   const agentsNode = agentIds.length
     ? <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-        {agentIds.map((id) => (
-          <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span className="mapchip" style={paused.has(id) ? { opacity: 0.55, textDecoration: 'line-through' } : undefined}>{userName(id)}</span>
-            {paused.has(id) && <span className="bdg b-amber" style={{ fontSize: 10 }}>Paused</span>}
+        {agentIds.map((id) => {
+          const out = outOf(id);
+          return (
+            <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span className="mapchip" style={out ? { opacity: 0.55, textDecoration: 'line-through' } : undefined}>{userName(id)}</span>
+              {out && <span className="bdg b-amber" style={{ fontSize: 10 }}>{out.badge}</span>}
+            </div>
+          );
+        })}
+        {activeCount < agentIds.length && (
+          <div className="sub" style={{ fontSize: 11.5 }}>
+            Only {activeCount} of {agentIds.length} agents receive leads — see Agents / Managed below for why.
           </div>
-        ))}
+        )}
       </div>
     : (dist.mode === 'on_demand' ? 'Anyone in scope (self-assign)' : 'None selected');
   const agentChips = (ids: unknown) => (Array.isArray(ids) && ids.length
@@ -3195,18 +3238,25 @@ export function CampaignView({ campaign, leadCount, onClose, onChanged }: { camp
             <div className="sub" style={{ fontSize: 11.5 }}>
               {dist.mode === 'on_demand'
                 ? 'On Demand — agents self-assign via Start Calling; a paused agent is not handed leads and resumes when un-paused.'
-                : `Lead assignment rotates across the ${activeCount} active agent${activeCount === 1 ? '' : 's'}; a paused agent is skipped by the distribution engine and resumes the instant you un-pause them.`}
+                : `Lead assignment rotates across ${activeCount} of ${agentIds.length} agent${agentIds.length === 1 ? '' : 's'}. An agent is skipped while they are paused here, while their own Lead assignment switch is off on Administration › Users, or while their account is deactivated — the reason is printed under each name below.`}
             </div>
             {agentIds.length === 0
               ? <div className="lrow empty">No agents in this campaign's distribution pool.</div>
-              : agentIds.map((id) => (
-                <div key={id} className="am-agent" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span className="mapchip" style={paused.has(id) ? { opacity: 0.55, textDecoration: 'line-through' } : undefined}>{userName(id)}</span>
-                  <span className={`bdg ${paused.has(id) ? 'b-amber' : 'b-green'}`} style={{ fontSize: 10 }}>{paused.has(id) ? 'Paused' : 'Active'}</span>
-                  <span style={{ flex: 1 }} />
+              : agentIds.map((id) => {
+                const out = outOf(id);
+                return (
+                <div key={id} className="am-agent" style={{ display: 'flex', alignItems: 'flex-start', gap: 8 }}>
+                  <div style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <span className="mapchip" style={out ? { opacity: 0.55, textDecoration: 'line-through' } : undefined}>{userName(id)}</span>
+                      <span className={`bdg ${out ? 'b-amber' : 'b-green'}`} style={{ fontSize: 10 }}>{out ? out.badge : 'Active'}</span>
+                    </div>
+                    {out && <div className="sub am-agent-why" style={{ fontSize: 11 }}>{out.why}</div>}
+                  </div>
                   {canEdit && <button className="btn" style={{ padding: '3px 12px', fontSize: 11.5 }} disabled={pauseBusy === id} onClick={() => togglePause(id)}>{paused.has(id) ? 'Resume' : 'Pause'}</button>}
                 </div>
-              ))}
+                );
+              })}
           </div>
         )}
         {amTab === 'managed' && (
