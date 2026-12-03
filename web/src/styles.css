@@ -1191,10 +1191,10 @@ button.fchip{cursor:pointer}
 .auto-filters .auto-dates input.ainp{width:136px;border:1px solid var(--line,var(--border));border-radius:8px;padding:5px 7px}
 .btn.sm{padding:4px 10px;font-size:12px}
 
-/* client 31 Oct (4) - the mirrored horizontal scrollbar above a wide table */
-.tbl-topscroll{overflow-x:auto;overflow-y:hidden;height:14px;margin:0 0 2px}
-.tbl-topscroll::-webkit-scrollbar{height:10px}
-.tbl-topscroll::-webkit-scrollbar-thumb{background:var(--border-strong, #c7cbe0);border-radius:6px}
+/* client 31 Oct (4) - the mirrored horizontal scrollbar above a wide table. REMOVED for
+   FB-2026-009 / 030 / 040 (Dec 2026): the table has no scrollbox of its own any more, so there
+   was nothing for a mirror to drive. The window's own bottom scrollbar is the one bar now - see
+   "THE PAGE SCROLLS, NOT THE TABLE" at the end of this file. */
 
 /* client 31 Oct (6) - a table value that opens the records behind it */
 .cell-link{color:var(--primary);cursor:pointer;text-decoration:none}
@@ -1479,3 +1479,44 @@ a.fb-thumb:hover{border-color:var(--primary)}
 /* SMS Templates — one field per DLT marker (23 Nov 2026) */
 .sms-vars{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:8px}
 .sms-var{display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:center}
+
+/* ============================================================================
+ * THE PAGE SCROLLS, NOT THE TABLE — FB-2026-009 (24 Nov 2026, chased 2 Dec: "this is
+ * still pending pls fix now"), FB-2026-030 (30 Nov) and FB-2026-040 (1 Dec). The same
+ * request on three screens, in the client's words: "you have put a scroller on the
+ * TABLE … put a scroller on the SCREEN", "if you have not put a scroller on the screen,
+ * it does not go up."
+ *
+ * The Aug 2026 "table-only scroll" block above did the opposite ON PURPOSE: `.main--list`
+ * locked the page (full-height flex, overflow hidden) and `.tbl-scroll` boxed every
+ * results table at `max-height:62vh; overflow:auto`. So the page header, the KPI cards
+ * and the filter rows could never scroll away, and the rows lived in a small window with
+ * a scrollbar of their own on BOTH axes — that inner scrollbar is what the client is
+ * dragging through the FB-2026-009 recording on Leads, Student Management and the
+ * enrolment Master Directory.
+ *
+ * `.main` (the page) is now the ONE scroller on every list screen:
+ *   · the results table keeps its FULL height — the page scrolls down to the last row;
+ *   · its column header still sticks, now to the top of the PAGE instead of to a box
+ *     inside it (`.tbl thead th{position:sticky;top:0}` resolves against `.main`);
+ *   · the frozen leading columns (`.frz`) stick to the left of the page the same way;
+ *   · a table wider than the window is reached with the window's OWN bottom scrollbar —
+ *     `.main` fills the viewport, so that bar is always on screen. (This replaces the
+ *     mirrored `.tbl-topscroll` bar added on 31 Oct for the opposite reason: the table's
+ *     bar used to sit below the fold. It is gone — there is one bar, on the screen.)
+ *
+ * The Aug 2026 block is deliberately left above, unedited, so the history of this layout
+ * reads in one place; these rules come after it and win.
+ * ==========================================================================*/
+.tbl-scroll{max-height:none;overflow:visible}
+.main.main--list{overflow:auto;display:block;padding-bottom:70px}
+.main.main--list>.view{display:block;flex:none;min-height:0}
+.main.main--list>.view>.stack{flex:none;min-height:0}
+.main.main--list .card.tbl-fill{display:block;flex:none;min-height:0}
+.main.main--list .card.tbl-fill>.tbl-scroll{flex:none;min-height:0;max-height:none;overflow:visible}
+.main.main--list .card.tbl-fill>.scroll-x{flex:none;min-height:0;max-height:none}
+/* The card grows with the table so its surface, border and header stay under the rows
+ * when the page is scrolled sideways; one long value is capped so it cannot stretch a
+ * column across the screen (`max-content` would otherwise refuse to wrap anywhere). */
+.card:has(>.tbl-scroll){width:max-content;min-width:100%}
+.card:has(>.tbl-scroll) .tbl td{max-width:min(460px,55vw);overflow-wrap:anywhere}

@@ -106,6 +106,16 @@ export function Shell() {
   // `main` scrolls normally and each `.tbl-fill` card falls back to `.tbl-scroll{max-height:62vh;
   // overflow:auto}` with its sticky header. Mirrors the known-good Students/Roles container; every
   // Leads master now scrolls consistently and reaches the last row.
+  // FB-2026-009 / FB-2026-030 / FB-2026-040 (client, 24 Nov - 1 Dec 2026) — REVERSED. The client
+  // asked for the opposite of the Aug 2026 behaviour above, on three screens and in plain words:
+  // "you have put a scroller on the TABLE ... put a scroller on the SCREEN", "if you have not put
+  // a scroller on the screen, it does not go up". Course Configuration and Students > Courses are
+  // both this `courses` screen, which is in the set below, so the page was locked there and the
+  // rows scrolled inside a box. The PAGE is now the one scroller on every list screen — see
+  // "THE PAGE SCROLLS, NOT THE TABLE" at the end of styles.css, which neutralises the bounded
+  // `.main--list` flex and the `.tbl-scroll` 62vh box. The class and this set are kept (they still
+  // mark which screens are listings, and the Leads Modern / Inbox rules hang off the class) but
+  // they no longer stop the page from scrolling.
   const LIST_SCROLL = new Set(['users', 'audit', 'errorLogs', 'walkIns', 'courses', 'followups', 'todayFollowups']);
   const curDyn = (findScreen(mod, sub)?.sub.spec as any)?.dyn as string | undefined;
   const listScroll = !!curDyn && LIST_SCROLL.has(curDyn);
