@@ -3504,6 +3504,43 @@ const courseEditSpec = (edit: any): EditSpec => ({
   },
 });
 
+/**
+ * FB-2026-030 (Md Alam, 30 Nov 2026) — Administration > Course Configuration / Students > Courses:
+ * "the level created in the French Language should be shown here ... the level should be printed
+ * here, and duration and fees, so you will know how many levels there are."
+ *
+ * The Level column only ever printed `meta.level`, the LEGACY single descriptor a course carried
+ * before levels existed. A course's real levels are rows in `course_level` (migration 091), so
+ * French Language's three levels were invisible on this screen even though the course master had
+ * them. The list now carries them (masters.service.ts) and this prints every one with its duration
+ * and its fee. A course with no levels still shows its old single descriptor, so nothing that
+ * worked before disappears.
+ */
+export function courseLevelCell(c: any): Cell {
+  const levels: any[] = Array.isArray(c?.levels) ? c.levels : [];
+  if (!levels.length) {
+    const legacy = String((c?.meta as any)?.level ?? '').trim();
+    return legacy || '—';
+  }
+  const bits = (l: any) => [
+    String(l.duration ?? '').trim(),
+    Number(l.fee_minor ?? 0) > 0 ? fmtINR(Number(l.fee_minor), { symbol: true }) : '',
+  ].filter(Boolean).join(' · ');
+  return {
+    node: (
+      <span>
+        <span className="nm">{levels.length} level{levels.length === 1 ? '' : 's'}</span>
+        {levels.map((l: any, i: number) => (
+          <div className="sub" key={l.id ?? i}>
+            {String(l.label || l.code)}{bits(l) ? ` — ${bits(l)}` : ''}
+          </div>
+        ))}
+      </span>
+    ),
+    sort: levels.length,
+  } as Cell;
+}
+
 function Courses() {
   const { refreshTick, bump } = useScreen();
   const { can } = useAuth();
@@ -3556,7 +3593,7 @@ function Courses() {
         <IncInactiveChip on={inc} set={setInc} />
       </div>
       <BulkBar count={_bdSel.count} entityLabel="Course" onClear={_bdSel.clear} onDelete={() => _bd.openBulk(_bdSel.selected)} />
-      <TableCard fill title="Course master" select={_bdSel.tableSelect} more={<ListActions onExport={() => downloadObjectsCsv('courses.csv', list.data ?? [])} onRefresh={() => list.reload()} />} cols={['Code', 'Course', 'Vertical', 'Type', 'Level', 'Duration', 'Fee', 'Branches', 'Status', 'Actions']}
+      <TableCard fill title="Course master" select={_bdSel.tableSelect} more={<ListActions onExport={() => downloadObjectsCsv('courses.csv', list.data ?? [])} onRefresh={() => list.reload()} />} cols={['Code', 'Course', 'Vertical', 'Type', 'Levels', 'Duration', 'Fee', 'Branches', 'Status', 'Actions']}
         rowClass={(i) => (rows[i].is_active === false ? 'row-inactive' : undefined)}
         rows={rows.map((c) => [
           { mono: String(c.code ?? '—') } as Cell,
@@ -3572,7 +3609,7 @@ function Courses() {
             </span>), sort: String(c.name ?? '') } as Cell,
           String(nameOf(ref.verticals, (c.meta as any)?.vertical_id) ?? (c.meta as any)?.vertical ?? '—'),
           String((c.meta as any)?.course_type ?? '—'),
-          String((c.meta as any)?.level ?? '—'),
+          courseLevelCell(c),
           String((c.meta as any)?.duration ?? '—'),
           String((c.meta as any)?.fee ?? '—'),
           String(nameOf(ref.branches, (c.meta as any)?.branch_id) ?? '—'),
@@ -3596,7 +3633,7 @@ function Courses() {
               ['Branch', nameOf(ref.branches, (view.meta as any)?.branch_id) ?? '—'],
               ['Vertical', nameOf(ref.verticals, (view.meta as any)?.vertical_id) ?? '—'],
               ['Course type', String((view.meta as any)?.course_type ?? '—')],
-              ['Course level', String((view.meta as any)?.level ?? '—')],
+              ['Levels', renderCell(courseLevelCell(view))],
               ['Duration', String((view.meta as any)?.duration ?? '—')],
               ['Standard fee', String((view.meta as any)?.fee ?? '—')],
               ['Description', String((view.meta as any)?.description ?? '—')],

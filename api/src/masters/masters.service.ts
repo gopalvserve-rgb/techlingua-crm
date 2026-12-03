@@ -105,8 +105,21 @@ export class MastersService {
     // COURSE filter — the master's own id (multi-select), used by the Course list "Course" filter.
     const courseIds = [...new Set((filter?.courseIds ?? []).map((x) => Number(String(x).trim())).filter((n) => Number.isFinite(n) && n > 0))];
     if (courseIds.length) { const ph = courseIds.map((v) => { params.push(v); return `$${params.length}`; }); where.push(`m.id IN (${ph.join(',')})`); }
+    // FB-2026-030 (client, 30 Nov 2026) — "the level created in the French Language should be
+    // shown here ... the level should be printed here, and duration and fees, so you will know
+    // how many levels there are". The Course master list only ever carried the LEGACY single
+    // descriptor `meta.level`; a course's real levels live in `course_level` (migration 091) and
+    // were only reachable by opening the course. Carry them on the COURSE list so the screen can
+    // print them. Course-only — every other master keeps exactly the shape it had.
+    const levels = type === 'course'
+      ? `, COALESCE((SELECT jsonb_agg(jsonb_build_object(
+             'id', cl.id, 'code', cl.code, 'label', cl.label,
+             'fee_minor', cl.fee_minor, 'exam_fee_minor', cl.exam_fee_minor, 'duration', cl.duration)
+             ORDER BY cl.ordering, cl.id)
+           FROM course_level cl WHERE cl.course_id = m.id AND cl.is_active), '[]'::jsonb) AS levels`
+      : '';
     return this.db.query(
-      `SELECT m.*, p.name AS parent_name FROM ${t} m LEFT JOIN ${parent} p ON p.id = m.parent_id
+      `SELECT m.*, p.name AS parent_name${levels} FROM ${t} m LEFT JOIN ${parent} p ON p.id = m.parent_id
         WHERE ${where.join(' AND ')}
         ORDER BY m.sort_order, m.name`, params,
     );
