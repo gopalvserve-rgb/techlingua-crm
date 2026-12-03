@@ -148,14 +148,16 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
   const canEditLead = can('lead.update');
   const canUpdate = editing && canEditLead;  // every field/save keys off this → disabled in view
 
+  // FB-2026-035 (Arman Khan, 1 Dec 2026) — "the stage of the new enquiry is not changing …
+  // it is not dropping down here". Stage is a WORKING field like Temperature / Priority /
+  // Status / Next follow-up / Call disposition (FB-2026-024): it saves the moment it changes,
+  // through PATCH /leads/:id/work-fields, so a counsellor who may SEE the lead can move it
+  // without being handed `lead.update` — and the stepper above is no longer a row that says
+  // "tap to update" and does nothing. The server still refuses a stage outside the lead's own
+  // pipeline and logs the move exactly as before.
   const setStage = async (s: Stage) => {
-    if (!canUpdate || Number(s.id) === Number(lead.stage_id)) return;
-    setBusy(true);
-    try {
-      await api.patch(`/leads/${lead.id}`, { stage_id: s.id });
-      setSaved(`Status updated to "${s.name}" · saved & logged`);
-      await load(); onChanged?.();
-    } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
+    if (Number(s.id) === Number(lead.stage_id)) return;
+    await saveWork({ stage_id: s.id }, `Stage “${s.name}”`);
   };
 
   const saveEdits = async () => {
@@ -365,7 +367,7 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
         </div>
         <div className="sheet-body">
           <div className="sheet-sec">
-            <h5>{editing ? 'Pipeline stage — tap to update' : 'Pipeline stage'}</h5>
+            <h5>{stages.length ? 'Pipeline stage — tap to update' : 'Pipeline stage'}</h5>
             <div className="stepper">
               {stages.map((s, i) => (
                 <span key={s.id} style={{ display: 'contents' }}>
@@ -487,10 +489,12 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
                 </select>
               </div></div>
               {/* dev/95 item 5 — Stage editable in the edit form (in addition to the stepper).
-                  Changing it moves the lead and triggers the auto-status rule (won→Won, lost→Lost). */}
+                  Changing it moves the lead and triggers the auto-status rule (lost→Lost).
+                  FB-2026-035: it no longer waits for Edit + `lead.update` — it is a working
+                  field, live and saved on change like the five around it. */}
               <div className="f"><label>Stage</label><div className="iv">
-                {canUpdate && stages.length
-                  ? <select value={lead.stage_id ?? ''} disabled={busy}
+                {stages.length
+                  ? <select data-testid="work-stage_id" value={lead.stage_id ?? ''} disabled={!!working || busy}
                       onChange={(e) => { const sid = Number(e.target.value); const s = stages.find((x) => Number(x.id) === sid); if (s) setStage(s); }}>
                       {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                     </select>

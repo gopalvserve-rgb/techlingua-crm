@@ -163,7 +163,19 @@ const LEAD_UPDATABLE = [
  * through PATCH /leads/:id/work-fields by anyone who can SEE the lead — the same rule
  * History/notes already follows (client, 10 Nov 2026). Anything else in the body is ignored.
  */
-const LEAD_WORK_FIELDS = ['temperature', 'priority', 'status_id', 'next_follow_up_at', 'tag_ids'] as const;
+/**
+ * FB-2026-035 (Arman Khan — the counsellor, not Md Alam — 1 Dec 2026): "temperature has become
+ * priority, status has become, disposition has become fall off, but this new enquiry is not
+ * happening — the stage of the new enquiry is not changing … it is not dropping down here."
+ * `stage_id` was left out of this whitelist, so on the lead sheet the Stage control fell back to
+ * flat text for everyone without `lead.update` while the five fields beside it had just gone
+ * live. Moving a lead through its own pipeline is the same daily work as the rest, so it joins
+ * them — and it goes through the SAME update() path, which still refuses a stage that does not
+ * belong to the lead's pipeline, writes the `stage_change` activity, fires the stage_changed
+ * journey and keeps the Closed -> Lost status rule. Nothing about what a stage move DOES changes;
+ * only who may do it, and that now matches the rest of the row.
+ */
+const LEAD_WORK_FIELDS = ['temperature', 'priority', 'stage_id', 'status_id', 'next_follow_up_at', 'tag_ids'] as const;
 
 const LEAD_SELECT = `
   SELECT l.id, l.full_name, l.phone, l.email, l.alt_phone, l.whatsapp_phone, l.dob,
