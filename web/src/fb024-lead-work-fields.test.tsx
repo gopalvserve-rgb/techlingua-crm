@@ -75,38 +75,53 @@ const open = async () => {
   await waitFor(() => expect(screen.getAllByText('ZZTEST Lead').length).toBeGreaterThan(0));
 };
 
-describe('FB-2026-024 (a) — Masters › Tags show on the lead and can be set there', () => {
-  it('the Tags field says so plainly when the lead carries none', async () => {
+describe('FB-2026-024 (a) + FB-2026-035 (b) — the Tags master on the lead, ONE tag at a time', () => {
+  // FB-2026-035 (b): Arman Khan asked for one tag per lead and Md Alam settled it in writing on
+  // 3 Dec — "yes only ONE tag at a time (picking a new one replaces the old) tag" — so the chip
+  // list and its × became a single picker.
+  it('the Tag field offers every tag in the master, plus "no tag"', async () => {
     await open();
-    expect(screen.getByTestId('lead-tags').textContent).toContain('No tags on this lead yet');
+    const opts = Array.from(screen.getByTestId('work-tag').querySelectorAll('option')).map((o) => o.textContent);
+    expect(opts).toEqual(['— no tag —', 'Hot walk-in', 'Fake']);
   });
 
-  it('a tag on the lead is a chip on the Tags field AND a badge at the top', async () => {
+  it('the lead with no tag sits on "no tag"', async () => {
+    await open();
+    expect((screen.getByTestId('work-tag') as HTMLSelectElement).value).toBe('');
+  });
+
+  it('the tag on the lead is the one selected AND a badge at the top', async () => {
     LEAD.tags = [{ id: 41, name: 'Hot walk-in' }];
     await open();
-    expect(screen.getByTestId('lead-tag-41').textContent).toContain('Hot walk-in');
+    expect((screen.getByTestId('work-tag') as HTMLSelectElement).value).toBe('41');
     expect(screen.getByTestId('head-tag-41').textContent).toContain('Hot walk-in');
   });
 
   it('picking a tag saves it on the lead ("this tag is not going on")', async () => {
     await open();
-    fireEvent.change(screen.getByTestId('work-add-tag'), { target: { value: '42' } });
+    fireEvent.change(screen.getByTestId('work-tag'), { target: { value: '42' } });
     await waitFor(() => expect(patch).toHaveBeenCalledWith('/leads/7/work-fields', { tag_ids: [42] }));
   });
 
-  it('× on a chip takes that tag off and keeps the others', async () => {
-    LEAD.tags = [{ id: 41, name: 'Hot walk-in' }, { id: 42, name: 'Fake' }];
-    await open();
-    fireEvent.click(screen.getByTitle('Take "Fake" off this lead'));
-    await waitFor(() => expect(patch).toHaveBeenCalledWith('/leads/7/work-fields', { tag_ids: [41] }));
-  });
-
-  it('a tag already on the lead is not offered again in the picker', async () => {
+  it('picking a different tag REPLACES the one on the lead — it does not add a second', async () => {
     LEAD.tags = [{ id: 41, name: 'Hot walk-in' }];
     await open();
-    const opts = Array.from(screen.getByTestId('work-add-tag').querySelectorAll('option')).map((o) => o.textContent);
-    expect(opts).not.toContain('Hot walk-in');
-    expect(opts).toContain('Fake');
+    fireEvent.change(screen.getByTestId('work-tag'), { target: { value: '42' } });
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/leads/7/work-fields', { tag_ids: [42] }));
+  });
+
+  it('"no tag" takes the tag off the lead', async () => {
+    LEAD.tags = [{ id: 41, name: 'Hot walk-in' }];
+    await open();
+    fireEvent.change(screen.getByTestId('work-tag'), { target: { value: '' } });
+    await waitFor(() => expect(patch).toHaveBeenCalledWith('/leads/7/work-fields', { tag_ids: [] }));
+  });
+
+  it('a lead that already carries two (an older web-form lead) still shows both', async () => {
+    LEAD.tags = [{ id: 41, name: 'Hot walk-in' }, { id: 42, name: 'Fake' }];
+    await open();
+    expect((screen.getByTestId('work-tag') as HTMLSelectElement).value).toBe('41');
+    expect(screen.getByTestId('lead-tag-42').textContent).toContain('Fake');
   });
 
   it('with no tags in the master, the field says where to add them', async () => {

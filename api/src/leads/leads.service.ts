@@ -1230,8 +1230,17 @@ export class LeadsService {
     // the timeline shows who tagged the lead and when.
     let tagPlan: { add: number[]; remove: number[] } | null = null;
     if (dto.tag_ids !== undefined) {
-      const want = [...new Set((Array.isArray(dto.tag_ids) ? dto.tag_ids : [])
+      const asked = [...new Set((Array.isArray(dto.tag_ids) ? dto.tag_ids : [])
         .map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+      // FB-2026-035 (b) — ONE TAG AT A TIME. Arman Khan asked for it on the lead sheet and
+      // Md Alam settled it in writing on 3 Dec: "yes only ONE tag at a time (picking a new one
+      // replaces the old) tag." So a lead carries at most one tag from here on: the LAST id in
+      // the body is the one that sticks and everything else on the lead comes off in the same
+      // transaction — a caller may send [41,42] or just [42] and get the same result. An empty
+      // array still clears the tag. The master is untouched (it still holds as many tags as he
+      // likes) and so is the ingestion worker, which writes lead_tag directly from a form's
+      // `tags` field; if a form ever brings in two, picking one here replaces both.
+      const want = asked.slice(-1);
       if (want.length) {
         const known = await this.db.query<{ id: string }>(
           `SELECT id FROM m_tag WHERE id = ANY($1::bigint[]) AND org_id = $2

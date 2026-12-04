@@ -527,32 +527,32 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
                   ? <span style={{ marginLeft: 8, fontSize: 11, color: 'var(--muted)' }}>{fmtDT(lead.last_call_disposition_at)}</span>
                   : null}
               </div></div>
-              {/* FB-2026-024 (a) — TAGS. The values added in Masters › Tags live HERE on the lead:
-                  one chip each, × takes a tag off, the picker puts one on. Saved straight away. */}
-              <div className="f s2" data-testid="lead-tags"><label>Tags</label><div className="iv"
+              {/* FB-2026-024 (a) — TAGS. The values added in Masters › Tags live HERE on the lead.
+                  FB-2026-035 (b) — ONE tag at a time: Arman asked for it and Md Alam settled it on
+                  3 Dec ("yes only ONE tag at a time (picking a new one replaces the old) tag"), so
+                  this is a single picker, not a chip list — choosing a tag replaces whatever was on
+                  the lead, "— no tag —" takes it off. Saved straight away. The server keeps the same
+                  rule, so a lead that came in from a web form with two tags is down to one as soon
+                  as a tag is picked here. */}
+              <div className="f s2" data-testid="lead-tags"><label>Tag</label><div className="iv"
                 style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-                {tagIds.length === 0 && <span style={{ color: 'var(--muted)' }}>No tags on this lead yet</span>}
-                {tagIds.map((id) => (
-                  <span className="bdg b-indigo" key={id} data-testid={`lead-tag-${id}`}>
-                    {tagName(id)}
-                    <a role="button" title={`Take "${tagName(id)}" off this lead`}
-                      style={{ marginLeft: 6, cursor: 'pointer', fontWeight: 700 }}
-                      onClick={() => { if (!working && !busy) saveWork({ tag_ids: tagIds.filter((t) => t !== id) }, 'Tags'); }}>×</a>
-                  </span>
+                {ref.tags.length === 0
+                  ? <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                      Add the tags you want under Administration &rsaquo; Masters &rsaquo; Tags first.
+                    </span>
+                  : <select data-testid="work-tag" value={tagIds[0] ?? ''} disabled={!!working || busy}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        saveWork({ tag_ids: v ? [v] : [] }, 'Tag');
+                      }}>
+                      <option value="">— no tag —</option>
+                      {ref.tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                    </select>}
+                {/* a lead that already carries more than one (an older web-form lead) still shows
+                    them, so nothing is hidden; picking above replaces the lot. */}
+                {tagIds.slice(1).map((id) => (
+                  <span className="bdg b-indigo" key={id} data-testid={`lead-tag-${id}`}>{tagName(id)}</span>
                 ))}
-                {ref.tags.filter((t) => !tagIds.includes(Number(t.id))).length > 0 && (
-                  <select data-testid="work-add-tag" value="" disabled={!!working || busy}
-                    onChange={(e) => { const v = Number(e.target.value); if (v) saveWork({ tag_ids: [...tagIds, v] }, 'Tags'); }}>
-                    <option value="">＋ Add a tag…</option>
-                    {ref.tags.filter((t) => !tagIds.includes(Number(t.id)))
-                      .map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                  </select>
-                )}
-                {ref.tags.length === 0 && (
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>
-                    Add the tags you want under Administration &rsaquo; Masters &rsaquo; Tags first.
-                  </span>
-                )}
               </div></div>
             </div>
           </div>

@@ -98,6 +98,46 @@ describe('FB-2026-024 (a) — Masters › Tags finally reach the lead', () => {
     expect(b.tx()).not.toMatch(/INSERT INTO lead_tag/);
   });
 
+  // FB-2026-035 (b) — ONE TAG AT A TIME. Arman Khan asked for it on the lead sheet; Md Alam
+  // settled it in writing on 3 Dec: "yes only ONE tag at a time (picking a new one replaces the
+  // old) tag." The LAST id in the body is the one that sticks.
+  it('a PATCH naming two tags keeps only the last one', async () => {
+    const b = build({ tagsOnLead: [], knownTags: [41, 42] });
+    await b.svc.update(7, { tag_ids: [41, 42] }, 3, ALL);
+    const ins = b.txQueries.filter((q) => /INSERT INTO lead_tag/.test(q.sql));
+    expect(ins.map((q) => q.params[1])).toEqual([42]);
+  });
+
+  it('picking a tag on a lead that already has one REPLACES it', async () => {
+    const b = build({ tagsOnLead: [41], knownTags: [41, 42] });
+    await b.svc.update(7, { tag_ids: [42] }, 3, ALL);
+    const del = b.txQueries.find((q) => /DELETE FROM lead_tag/.test(q.sql))!;
+    expect(del.params[1]).toEqual([41]);
+    const ins = b.txQueries.filter((q) => /INSERT INTO lead_tag/.test(q.sql));
+    expect(ins.map((q) => q.params[1])).toEqual([42]);
+  });
+
+  it('a lead that somehow carries two is down to one as soon as a tag is picked', async () => {
+    const b = build({ tagsOnLead: [41, 42], knownTags: [41, 42] });
+    await b.svc.update(7, { tag_ids: [42] }, 3, ALL);
+    const del = b.txQueries.find((q) => /DELETE FROM lead_tag/.test(q.sql))!;
+    expect(del.params[1]).toEqual([41]);
+  });
+
+  it('an empty array still clears the tag', async () => {
+    const b = build({ tagsOnLead: [41], knownTags: [41] });
+    await b.svc.update(7, { tag_ids: [] }, 3, ALL);
+    const del = b.txQueries.find((q) => /DELETE FROM lead_tag/.test(q.sql))!;
+    expect(del.params[1]).toEqual([41]);
+    expect(b.txQueries.find((q) => /INSERT INTO lead_tag/.test(q.sql))).toBeUndefined();
+  });
+
+  it('only the tag that will stick is validated against the master', async () => {
+    // [41, 42] where 41 is from another org: 41 never reaches the lead, so it cannot 400
+    const b = build({ tagsOnLead: [], knownTags: [42] });
+    await expect(b.svc.update(7, { tag_ids: [41, 42] }, 3, ALL)).resolves.toBeTruthy();
+  });
+
   it('a tag from another organisation (or a deleted one) is rejected', async () => {
     const b = build({ tagsOnLead: [], knownTags: [41] });
     await expect(b.svc.update(7, { tag_ids: [999] }, 3, ALL)).rejects.toThrow(/unknown tag/);
