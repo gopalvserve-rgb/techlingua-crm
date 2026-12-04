@@ -1,5 +1,5 @@
 /** Generic spec-driven block renderer — mirrors the prototype's renderBlock(). */
-import { CSSProperties, Fragment, ReactNode, KeyboardEvent as ReactKeyboardEvent, useState, useMemo, useRef, useLayoutEffect } from 'react';
+import { CSSProperties, Fragment, ReactNode, KeyboardEvent as ReactKeyboardEvent, useState, useMemo, useRef, useEffect, useLayoutEffect } from 'react';
 import type React from 'react';
 import { Block, KpiItem } from './specs';
 import { Ic, checkS } from './icons';
@@ -194,17 +194,45 @@ export interface TableSelect {
 }
 
 /**
- * FB-2026-009 / FB-2026-030 / FB-2026-040 (client, 24 Nov – 1 Dec 2026): "you have put a scroller
- * on the TABLE … put a scroller on the SCREEN." The results table no longer has a scrollbox of its
- * own — the PAGE scrolls (see "THE PAGE SCROLLS, NOT THE TABLE" in styles.css), so a table wider
- * than the window is reached with the window's own bottom scrollbar, which is always on screen.
+ * The mirrored horizontal scrollbar above a wide table (client 31 Oct, point 4: "table scroller
+ * not working"), restored for FB-2026-009 round 2 (client, 3 Dec 20:56: "now screen scroller is
+ * out of screen old one was fine").
  *
- * That retires the mirrored `TopScrollbar` added on 31 Oct 2026 (point 4, "table scroller not
- * working"): it existed because the table's own bar sat below the fold on Admissions & Enrolment.
- * With `.tbl-scroll` no longer a scroll container it could not scroll anything anyway — setting
- * `scrollLeft` on an `overflow:visible` box does nothing — so it is removed rather than left as a
- * bar that looks draggable and isn't. One scrollbar, on the screen.
+ * The PAGE still scrolls up and down — that is what FB-2026-009 / 030 / 040 asked for and it
+ * stays. Sideways is the table's own job again (`.tbl-scroll` is a scroll container, with no
+ * height of its own so no vertical bar of its own), because handing the sideways scroll to the
+ * page slid the breadcrumb, the title, the KPI cards and the filters off the screen with it and
+ * left the bar on the window's bottom edge, away from the rows.
+ *
+ * This bar mirrors the table's and stays in sync both ways; it only appears when the table is
+ * wider than its box. It is `position:sticky` (styles.css), so on a long table it follows you
+ * down the page instead of waiting at the bottom of the box — which is why it sat below the fold
+ * on Admissions & Enrolment in the first place.
  */
+function TopScrollbar({ target }: { target: React.RefObject<HTMLDivElement> }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const [w, setW] = useState({ sw: 0, cw: 0 });
+  useEffect(() => {
+    const el = target.current;
+    if (!el) return undefined;
+    const measure = () => setW((p) => (p.sw === el.scrollWidth && p.cw === el.clientWidth ? p : { sw: el.scrollWidth, cw: el.clientWidth }));
+    measure();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+    ro?.observe(el);
+    const t = el.querySelector('table');
+    if (t) ro?.observe(t);
+    const onScroll = () => { if (bar.current && bar.current.scrollLeft !== el.scrollLeft) bar.current.scrollLeft = el.scrollLeft; };
+    el.addEventListener('scroll', onScroll);
+    return () => { ro?.disconnect(); el.removeEventListener('scroll', onScroll); };
+  }, [target]);
+  if (w.sw <= w.cw + 1) return null;
+  return (
+    <div ref={bar} className="tbl-topscroll" aria-hidden="true" data-testid="table-top-scroll"
+      onScroll={(e) => { const el = target.current; if (el && el.scrollLeft !== e.currentTarget.scrollLeft) el.scrollLeft = e.currentTarget.scrollLeft; }}>
+      <div style={{ width: w.sw, height: 1 }} />
+    </div>
+  );
+}
 
 export function TableCard({ title, cols, rows, more, empty, onRowClick, icon = 'list', rowClass, sticky, select, fill, listKey, serial, serialStart = 0 }: {
   title?: string; cols: string[]; rows: Cell[][]; more?: ReactNode; empty?: string;
@@ -286,6 +314,7 @@ export function TableCard({ title, cols, rows, more, empty, onRowClick, icon = '
         </div>
       )}
       {af.bar}
+      <TopScrollbar target={scrollRef} />
       <div className={scrollCls} ref={scrollRef}>
         <table className="tbl" ref={tableRef}>
           <thead><tr>

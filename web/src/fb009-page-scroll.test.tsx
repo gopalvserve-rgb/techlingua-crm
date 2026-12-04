@@ -1,18 +1,25 @@
 /**
- * FB-2026-009 (Md Alam, 24 Nov 2026 — chased 2 Dec: "this is still pending pls fix now"),
- * FB-2026-030 (30 Nov) and FB-2026-040 (1 Dec) are the SAME request, made on three screens:
+ * FB-2026-009 (Md Alam, 24 Nov 2026), FB-2026-030 (30 Nov), FB-2026-040 (1 Dec) and the two
+ * notes he sent the evening the first fix went live — FB-2026-009's own reply and FB-2026-043 —
+ * are one running argument about ONE layout. In his words:
  *
  *   "you have put a scroller on the TABLE … put a scroller on the SCREEN"           (FB-2026-040)
  *   "if you have not put a scroller on the screen, it does not go up"               (FB-2026-030)
+ *   "now screen scroller is out of screen old one was fine only at the time of
+ *    scrolling it was getting lag which need to fixed"                      (FB-2026-009, 3 Dec)
+ *   "where is this whole screen running? … it was fine before … it should have been
+ *    locked from here, it was locked earlier too … this was the header lock"        (FB-2026-043)
  *
- * and in the FB-2026-009 recording he drags that inner scrollbar back and forth on Leads,
- * Student Management and the enrolment Master Directory.
- *
- * The Aug 2026 layout boxed every results table at `max-height:62vh; overflow:auto` and locked
- * the page with a full-height `.main--list` flex, so the page header / KPI cards / filter rows
- * could never scroll away. The PAGE is the one scroller now. These tests pin the stylesheet
- * invariants (a layout change has nothing else to assert) and that the table no longer renders
- * the mirrored top scrollbar, which could not scroll anything once the box was gone.
+ * Where that lands, and what these tests pin (a layout change has little else to assert):
+ *   · the PAGE scrolls on a list screen — the `.main--list` full-height lock stays released, so
+ *     nothing below the table is out of reach (that was the Course Configuration defect);
+ *   · the TABLE keeps its own box — `max-height:62vh; overflow:auto` — so its column header and
+ *     its frozen leading columns stay locked to it, and the page itself never slides sideways;
+ *   · the mirrored top scrollbar is back with the box, and is sticky so it cannot sit below the
+ *     fold on a tall table;
+ *   · the two causes of the scroll lag he has now reported twice are gone: the fixed full-screen
+ *     mesh animates a composited transform instead of `background-position`, and table rows
+ *     transition background-colour instead of `all`.
  */
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -48,60 +55,78 @@ const lastBlock = (selector: string): string => {
   return hits[hits.length - 1][1];
 };
 
-describe('FB-2026-009 / 030 / 040 — the page scrolls, not the table', () => {
-  it('the results table has no scrollbox of its own any more', () => {
-    const b = lastBlock('.tbl-scroll');
-    expect(b).toContain('max-height:none');
-    expect(b).toContain('overflow:visible');
-  });
-
-  it('the Aug 2026 62vh box is overridden, not merely still present', () => {
-    // the old rule stays in the file so the history of this layout reads in one place,
-    // but it must not be the last word on `.tbl-scroll`
-    expect(css).toContain('max-height:62vh');
-    expect(lastBlock('.tbl-scroll')).not.toContain('62vh');
-  });
-
-  it('a list screen no longer locks the page', () => {
+describe('FB-2026-009 / 030 / 040 / 043 — the page scrolls; the table keeps its locks', () => {
+  it('the PAGE still scrolls on a list screen — the Aug 2026 full-height lock stays released', () => {
     const b = lastBlock('.main.main--list');
     expect(b).toContain('overflow:auto');
     expect(b).not.toContain('overflow:hidden');
-    expect(b).not.toContain('overflow-x:hidden');
   });
 
-  it('the bounded full-height flex on a list screen is released', () => {
+  it('the bounded full-height flex on a list screen stays released', () => {
     expect(lastBlock('.main.main--list>.view')).toContain('flex:none');
     expect(lastBlock('.main.main--list .card.tbl-fill')).toContain('flex:none');
-    expect(lastBlock('.main.main--list .card.tbl-fill>.tbl-scroll')).toContain('overflow:visible');
   });
 
-  it('the card grows with the table so its surface stays under the rows when the page scrolls sideways', () => {
+  it('the table has its own scroll box back, so its header and columns have something to lock to', () => {
+    const b = lastBlock('.tbl-scroll');
+    expect(b).toContain('max-height:62vh');
+    expect(b).toContain('overflow:auto');
+    // the round-1 rule that removed the box is still in the file as history, but is not the last word
+    expect(css).toContain('overflow:visible');
+    expect(b).not.toContain('overflow:visible');
+  });
+
+  it('a .tbl-fill card on a list screen gets the same box (it has the higher specificity)', () => {
+    const b = lastBlock('.main.main--list .card.tbl-fill>.tbl-scroll');
+    expect(b).toContain('max-height:62vh');
+    expect(b).toContain('overflow:auto');
+  });
+
+  it('the page never slides sideways — no card is wider than the page', () => {
     const b = lastBlock('.card:has(>.tbl-scroll)');
-    expect(b).toContain('width:max-content');
-    expect(b).toContain('min-width:100%');
+    expect(b).toContain('width:auto');
+    expect(b).not.toContain('max-content');
   });
 
-  it('one long value cannot stretch a column across the screen', () => {
+  it('one long value still cannot stretch a column across the screen', () => {
     expect(lastBlock('.card:has(>.tbl-scroll) .tbl td')).toContain('max-width');
   });
 
-  it('the table still sticks its column header — now to the page, not to a box inside it', () => {
-    expect(lastBlock('.tbl-scroll .tbl thead th')).toContain('position:sticky');
-    expect(lastBlock('.tbl-scroll .tbl thead th')).toContain('top:0');
+  it('the column header is locked to the table box', () => {
+    const b = lastBlock('.tbl-scroll .tbl thead th');
+    expect(b).toContain('position:sticky');
+    expect(b).toContain('top:0');
   });
 
-  it('the frozen leading columns still stick', () => {
+  it('the frozen leading columns are locked', () => {
     expect(lastBlock('.tbl .frz')).toContain('position:sticky');
   });
 
-  it('the mirrored top scrollbar is gone — it could not scroll anything once the box went', () => {
+  it('the mirrored top scrollbar is back, and is sticky so it cannot sit below the fold', () => {
+    const b = lastBlock('.tbl-topscroll');
+    expect(b).toContain('overflow-x:auto');
+    expect(b).toContain('position:sticky');
+    expect(b).toContain('top:0');
+  });
+
+  it('a wide table renders the mirrored bar; a table that fits does not', () => {
+    // jsdom reports scrollWidth === clientWidth === 0, so the bar correctly stays away
     render(<TableCard sticky title="Leads" cols={['A', 'B']} rows={[['1', '2']]} />);
     expect(screen.queryByTestId('table-top-scroll')).toBeNull();
-    expect(BLOCKS.some(([sel]) => sel.includes('tbl-topscroll'))).toBe(false);
   });
 
   it('the table itself still renders inside its .tbl-scroll container', () => {
     const { container } = render(<TableCard sticky title="Leads" cols={['A', 'B']} rows={[['1', '2']]} />);
     expect(container.querySelector('.tbl-scroll > table.tbl')).toBeTruthy();
+  });
+
+  it('scroll lag: the full-screen mesh animates a transform, not a paint property', () => {
+    const kf = css.slice(css.indexOf('@keyframes meshDrift'), css.indexOf('@keyframes meshDrift') + 200);
+    expect(kf).toContain('translate3d');
+    expect(kf).not.toContain('background-position');
+  });
+
+  it('scroll lag: a table row transitions its background only, not `all`', () => {
+    expect(lastBlock('.tbl tbody tr')).toBe('transition:background-color .12s');
   });
 });

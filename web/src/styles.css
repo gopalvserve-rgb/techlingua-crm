@@ -26,8 +26,12 @@ html[data-theme="light"]{
 *{box-sizing:border-box;margin:0;padding:0}
 html,body,#root{height:100%}
 body{font-family:var(--font-body);background:var(--bg);color:var(--text);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;letter-spacing:-.005em}
-body::before{content:"";position:fixed;inset:-20%;z-index:-1;background:var(--bg-grad);background-size:160% 160%;animation:meshDrift 26s ease-in-out infinite;pointer-events:none}
-@keyframes meshDrift{0%{background-position:0% 0%}50%{background-position:100% 60%}100%{background-position:0% 0%}}
+/* The drift used to animate `background-position`, which is a PAINT property: a fixed,
+ * full-viewport gradient repainted on every frame, for ever. On a long table that is felt as
+ * scroll lag (FB-2026-009, client 3 Dec: "at the time of scrolling it was getting lag").
+ * A transform is composited instead — same drift, no repaint. The -20% inset leaves room for it. */
+body::before{content:"";position:fixed;inset:-20%;z-index:-1;background:var(--bg-grad);background-size:160% 160%;animation:meshDrift 26s ease-in-out infinite;pointer-events:none;will-change:transform}
+@keyframes meshDrift{0%{transform:translate3d(0,0,0)}50%{transform:translate3d(-7%,-4%,0)}100%{transform:translate3d(0,0,0)}}
 .mono{font-family:var(--font-mono)}
 button{font-family:inherit;cursor:pointer;border:none;background:none;color:inherit}
 a{color:inherit;text-decoration:none}
@@ -199,7 +203,7 @@ a{color:inherit;text-decoration:none}
 .tbl th{text-align:left;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--text-dim);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--border)}
 .tbl td{padding:11px 14px;border-bottom:1px solid var(--border)}
 .tbl tr:last-child td{border-bottom:none}
-.tbl tbody tr{transition:.12s}.tbl tbody tr:hover{background:var(--surface-2)}
+.tbl tbody tr{transition:background-color .12s}.tbl tbody tr:hover{background:var(--surface-2)}
 .tbl .nm{font-weight:600}.tbl .sub{font-size:11.5px;color:var(--text-muted)}
 .tbl td.empty{color:var(--text-dim);text-align:center;padding:26px 14px;font-size:12.5px}
 .scroll-x{overflow-x:auto}
@@ -1520,3 +1524,60 @@ a.fb-thumb:hover{border-color:var(--primary)}
  * column across the screen (`max-content` would otherwise refuse to wrap anywhere). */
 .card:has(>.tbl-scroll){width:max-content;min-width:100%}
 .card:has(>.tbl-scroll) .tbl td{max-width:min(460px,55vw);overflow-wrap:anywhere}
+
+/* ============================================================================
+ * …BUT THE TABLE KEEPS ITS BOX, ITS LOCKED HEADER AND ITS LOCKED COLUMNS
+ * — FB-2026-009 round 2 + FB-2026-043 (both the same evening, 3 Dec).
+ *
+ * The block above went live at midday on 3 Dec. By that evening the client had sent
+ * two notes about it:
+ *   FB-2026-009 (20:56) "now screen scroller is out of screen old one was fine only at
+ *                        the time of scrolling it was getting lag which need to fixed"
+ *   FB-2026-043 (filed on /m/leads/all) "look at the name of the lead, and look at what
+ *                        is going on here … where is this whole screen running? … it was
+ *                        fine before. It was lagging, but earlier it was fixed in one
+ *                        place … it should have been locked from here, it was locked
+ *                        earlier too … this was the entire top lock, this was the header
+ *                        lock. You have moved the entire screen."
+ *
+ * He is describing two things the round-1 change took away, and he is right about both:
+ *   1. `.card:has(>.tbl-scroll){width:max-content}` handed the SIDEWAYS scroll to the
+ *      page, so dragging right slid the breadcrumb, the page title, the KPI cards and
+ *      the filter row off the screen along with the table — "where is this whole screen
+ *      running", and the bar that did it sat on the window's bottom edge, 70px below the
+ *      rows ("screen scroller is out of screen").
+ *   2. With the box gone, `thead th{position:sticky;top:0}` and the frozen `.frz` columns
+ *      resolved against `.main`, so they locked to the PAGE — and a page that slides
+ *      sideways carries them with it. The column header and the first two columns stopped
+ *      being locked to anything useful: "the header lock … it was locked earlier too".
+ *
+ * So the table gets its box back, exactly as it was before 3 Dec: `max-height:62vh;
+ * overflow:auto`, the header locked to the top of it, the leading columns locked to the
+ * left of it, one bar for sideways. What does NOT come back is the page lock: the
+ * `.main--list` rules above stay released, so on a list screen the PAGE still scrolls and
+ * nothing below the table is out of reach — that was the real defect behind FB-2026-030
+ * and FB-2026-040 (Course Configuration and Students › Courses are the same `courses`
+ * screen, which `.main--list` pinned at `overflow:hidden`, so the page could not move
+ * there at all).
+ *
+ * The scroll lag he has now mentioned twice ("it was lagging", "at the time of scrolling
+ * it was getting lag") is fixed at its two causes, both at the top of this file: the
+ * fixed full-screen mesh behind the app was animating `background-position`, a paint
+ * property, which repainted the whole viewport every frame for ever (it animates a
+ * composited transform now), and every table row carried `transition:.12s` — shorthand
+ * for `transition:all` — so any style change on a long table transitioned every property
+ * of every row (background-colour only now).
+ *
+ * The round-1 rules are left above, unedited, so the whole back-and-forth reads in one
+ * place; these come after them and win.
+ * ==========================================================================*/
+.tbl-scroll{max-height:62vh;overflow:auto}
+.main.main--list .card.tbl-fill>.tbl-scroll{flex:none;min-height:230px;max-height:62vh;overflow:auto}
+/* the page is the only thing that scrolls sideways: nothing on it is wider than it is */
+.card:has(>.tbl-scroll){width:auto;min-width:0}
+/* the mirrored bar above a wide table (client 31 Oct, point 4) is back with the box, and is
+ * `sticky` now so on a tall table it follows the page down instead of sitting below the fold —
+ * the very reason it was added. */
+.tbl-topscroll{overflow-x:auto;overflow-y:hidden;height:14px;margin:0 0 2px;position:sticky;top:0;z-index:4;background:var(--surface)}
+.tbl-topscroll::-webkit-scrollbar{height:10px}
+.tbl-topscroll::-webkit-scrollbar-thumb{background:var(--border-strong,#c7cbe0);border-radius:6px}
