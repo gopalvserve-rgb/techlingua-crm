@@ -750,8 +750,9 @@ export function courseAliasList(raw: unknown): string[] | undefined {
   const list = [...new Set(String(raw ?? '').split(/[,\n]/).map((x) => x.trim()).filter(Boolean))];
   return list.length ? list : undefined;
 }
-/** Create ONE course under one Branch › Vertical (+ its levels). */
-async function saveCourseUnder(vals: Vals, name: string, code: string, t: { branch_id: number; vertical_id: number }, levels: ReturnType<typeof levelsPayload>): Promise<Named> {
+/** Create ONE course under one Branch › Vertical (+ its levels). Exported for FB-2026-042: the
+ *  course EDIT spec adds the course under newly ticked pairs with exactly the same details. */
+export async function saveCourseUnder(vals: Vals, name: string, code: string, t: { branch_id: number; vertical_id: number }, levels: ReturnType<typeof levelsPayload>): Promise<Named> {
   const row = await api.post<Named>('/masters/course', {
     name,
     code,
@@ -1048,6 +1049,10 @@ export interface EditSpec {
   /** Course levels editor (enrollment re-model, batch 1) — the course id to fetch existing
    *  levels for on an Edit, so the repeatable Levels editor reopens fully populated. */
   levelsCourseId?: number;
+  /** FB-2026-042 — keep the Branch / Vertical MULTI-select pickers in edit mode (the course form).
+   *  The spec's own `submit` then receives them as it does on Add: `vals.Branch` = "1,2" and
+   *  `vals.Vertical` = "7:1,9:2" (vertical:branch pairs), and decides what extra pairs mean. */
+  bvMulti?: boolean;
   submit: (vals: Vals, ids: Ids) => Promise<string>;
 }
 
@@ -1414,7 +1419,8 @@ export function AddModal({ formKey, onClose, onSaved, onSavedRow, edit, prefill 
 
   /** Is `label` a real parent <select> on THIS form? (Not an 'auto' display field.) */
   const cascadeParent = (label: string) =>
-    spec.fields.some((x) => x.label === label && !!x.src && (x.type === 'select' || x.type === 'multiselect' || (!!edit && isBvMulti(x))));
+    spec.fields.some((x) => x.label === label && !!x.src && (x.type === 'select' || x.type === 'multiselect'
+      || (!!edit && !edit.bvMulti && isBvMulti(x))));   // FB-2026-042: a bvMulti edit keeps the CSV form
 
   /** UAT-R3b #16 — a Course field is GATED only on forms that carry BOTH a real Branch AND a
    *  real Vertical <select> (Add Lead, Quick Add, Walk-in, Referral). Forms whose Branch/Vertical
@@ -1546,8 +1552,12 @@ export function AddModal({ formKey, onClose, onSaved, onSavedRow, edit, prefill 
 
   const input = (f: FormField) => {
     // Course form (Oct 2026): Branch / Vertical are multi-select pickers on ADD; on EDIT a course
-    // is one Branch → one Vertical, so they fall back to the ordinary cascading select.
-    const t = isBvMulti(f) && edit ? 'select' : (f.type || 'text');
+    // row is one Branch → one Vertical, so they used to fall back to the ordinary cascading select.
+    // FB-2026-042 (client, 3 Dec): "if we are going to edit this course, then there is no option of
+    // selecting multiple branches … this option should be the same option in the edit, which was
+    // coming at the time of creating. So we can add from here." An edit spec that can handle the
+    // extra Branch › Vertical pairs sets `bvMulti`, and then Edit keeps the same pickers as Add.
+    const t = isBvMulti(f) && edit && !edit.bvMulti ? 'select' : (f.type || 'text');
     const v = vals[f.label] ?? '';
     if (t === 'branchmulti') {
       const opts = ((ref as any).branches as Named[] ?? []).map((b) => ({ id: Number(b.id), name: b.name }));
@@ -1891,7 +1901,7 @@ export function AddModal({ formKey, onClose, onSaved, onSavedRow, edit, prefill 
           // row into the live options (extras) and auto-select it, exactly like ＋ Master.
           setExtras((x) => ({ ...x, [subForm.field]: [...(x[subForm.field] ?? []), row] }));
           const sf = spec.fields.find((x) => x.label === subForm.field);
-          if (sf && isBvMulti(sf) && !edit) {
+          if (sf && isBvMulti(sf) && (!edit || edit.bvMulti)) {   // FB-2026-042: same on a bvMulti edit
             // Add Course multi-pickers: TICK the new Branch / Vertical instead of replacing the selection.
             setVals((x) => {
               const bid = sf.type === 'branchmulti' ? Number(row.id) : Number((row as any).branch_id);

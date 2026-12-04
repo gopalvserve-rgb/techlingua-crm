@@ -26,7 +26,7 @@ async function openPdfAuthed(path: string) {
   } catch (e: any) { toast(e.message, true); }
 }
 
-import { AddModal, MasterQuickAdd, CampaignModal, need, EditSpec, parseStageRows, reconcilePipelineStages, StageRow, buildUserAssignments, parseIdCsv, parseVertCsv, AssignmentRow, COURSE_TYPES, COURSE_LEVELS, DELIVERY_MODES, levelsPayload, TASK_ENTITY_OPTS, TASK_ENTITY_KEY, TASK_STATUS_KEY, TASK_STATUS_LABEL, courseAliasList } from './forms';
+import { AddModal, MasterQuickAdd, CampaignModal, need, EditSpec, parseStageRows, reconcilePipelineStages, StageRow, buildUserAssignments, parseIdCsv, parseVertCsv, AssignmentRow, COURSE_TYPES, COURSE_LEVELS, DELIVERY_MODES, levelsPayload, saveCourseUnder, TASK_ENTITY_OPTS, TASK_ENTITY_KEY, TASK_STATUS_KEY, TASK_STATUS_LABEL, courseAliasList } from './forms';
 import { PhoneInput } from './phonefield';
 import { AddMasterModal, MASTER_LABELS, MASTER_SCOPE_ALL, masterScopeLabel } from './mastermodal';
 import { StageTypeSelect, stageTypeClass, stageTypeLabel } from './stagetypes';
@@ -3449,6 +3449,12 @@ function Campaigns() {
  *  Courses screen and Administration › Masters so Course always edits with all fields. */
 const courseEditSpec = (edit: any): EditSpec => ({
   title: `Edit Course — ${edit.name}`,
+  // FB-2026-042 (client, 3 Dec 2026): "if we are going to edit this course, then there is no option
+  // of selecting multiple branches … this option should be the same option in the edit, which was
+  // coming at the time of creating. So we can add from here. You have to add multiple verticals
+  // here." Edit keeps the Add form's Branch / Vertical pickers; `submit` below works out what the
+  // extra pairs mean.
+  bvMulti: true,
   // Course levels (enrollment re-model, batch 1) — the id the Levels editor fetches its rows for.
   levelsCourseId: Number(edit.id),
   // DEF-2: nothing is locked — every Add Course field is editable and prefilled.
@@ -3466,14 +3472,36 @@ const courseEditSpec = (edit: any): EditSpec => ({
     // dev/100 (client): Delivery Mode removed from the course UI (meta.delivery_mode kept in DB).
     'Description': (edit.meta as any)?.description ?? '',
     'Status': edit.is_active === false ? 'Inactive' : 'Active',
+    // FB-2026-042 — the pickers read the same CSV shape the Add form uses: Branch "1,2" and
+    // Vertical "7:1,9:2" (vertical:branch). This course's own Branch › Vertical is ticked.
+    'Branch': (edit.meta as any)?.branch_id ? String(Number((edit.meta as any).branch_id)) : '',
+    'Vertical': (edit.meta as any)?.vertical_id && (edit.meta as any)?.branch_id
+      ? `${Number((edit.meta as any).vertical_id)}:${Number((edit.meta as any).branch_id)}` : '',
   },
   initialIds: {
     // dev/100 (client): the ERP course form walks Branch > Vertical only. Campaign/Pipeline are
     // CRM-only concepts and were removed from this form (any legacy meta value is left untouched).
+    // Kept as a fallback for a course saved before FB-2026-042, whose pickers come up empty.
     'Branch': (edit.meta as any)?.branch_id ? Number((edit.meta as any).branch_id) : undefined,
     'Vertical': (edit.meta as any)?.vertical_id ? Number((edit.meta as any).vertical_id) : undefined,
   },
   submit: async (vals, ids) => {
+    // FB-2026-042 — WHICH Branch › Vertical pairs are ticked. A course ROW belongs to exactly one
+    // pair (meta.branch_id / meta.vertical_id) and the Add form has always created one row per
+    // ticked pair, so an edit with extra pairs means the same thing: this row is saved where it
+    // is, and the course is ADDED under the pairs that are new. Nothing is ever deleted here —
+    // un-ticking a pair does not remove a course (that is the Delete action on the row, with its
+    // own confirmation); a course already sitting under a ticked pair is left alone rather than
+    // duplicated. If the row's own pair is un-ticked and exactly one other is ticked, that is the
+    // old single-select behaviour: the row MOVES there.
+    const picked = parseVertCsv(vals['Vertical']).filter((p) => Number.isFinite(p.b) && p.b > 0);
+    const ownB = (edit.meta as any)?.branch_id ? Number((edit.meta as any).branch_id) : undefined;
+    const ownV = (edit.meta as any)?.vertical_id ? Number((edit.meta as any).vertical_id) : undefined;
+    const keepsOwn = picked.some((p) => p.b === ownB && p.v === ownV);
+    const target = keepsOwn || !picked.length
+      ? { b: ownB ?? Number(ids['Branch']), v: ownV ?? Number(ids['Vertical']) }
+      : picked[0];
+    const extras = picked.filter((p) => !(p.b === target.b && p.v === target.v));
     await api.patch(`/masters/course/${edit.id}`, {
       name: need(vals['Course Name'], 'Course name is required'),
       code: need(vals['Course Code'], 'Course code is required'),
@@ -3483,8 +3511,8 @@ const courseEditSpec = (edit: any): EditSpec => ({
         duration: vals['Duration'] || undefined,
         fee: vals['Standard Fee'] || undefined,
         exam_fee: vals['Standard Exam Fee'] || undefined,  // dev/140 item 3 — single-course exam fee
-        branch_id: need(ids['Branch'], 'Pick a Branch'),
-        vertical_id: need(ids['Vertical'], 'Pick a Vertical (filtered by the Branch)'),
+        branch_id: need(target.b, 'Pick a Branch'),
+        vertical_id: need(target.v, 'Pick a Vertical (filtered by the Branch)'),
         // dev/100 (client): Campaign/Pipeline removed from the ERP course form (CRM-only). The meta
         // spread above preserves any legacy pipeline_id/campaign_id value (non-breaking).
         eligibility: vals['Eligibility Criteria'] || undefined,
@@ -3499,8 +3527,28 @@ const courseEditSpec = (edit: any): EditSpec => ({
     });
     // Course LEVELS (enrollment re-model, batch 1) — replace-all sync the per-level fees. Empty →
     // the course has no levels and keeps its single Standard Fee (meta.fee).
-    await api.put(`/courses/${edit.id}/levels`, { levels: levelsPayload(vals['Levels']) });
-    return 'Course updated';
+    const levels = levelsPayload(vals['Levels']);
+    await api.put(`/courses/${edit.id}/levels`, { levels });
+    if (!extras.length) return 'Course updated';
+    // FB-2026-042 — add the course under the newly ticked Branch › Vertical pairs, with the same
+    // details and the same levels. A pair that already has this code keeps the one it has.
+    const code = String(vals['Course Code']).trim();
+    const existing = await api.get<any[]>(`/masters/course?all=1&q=${encodeURIComponent(code)}`)
+      .catch(() => [] as any[]);
+    const taken = new Set(existing
+      .filter((c) => String(c.code ?? '').trim().toLowerCase() === code.toLowerCase())
+      .map((c) => `${Number((c.meta as any)?.branch_id)}:${Number((c.meta as any)?.vertical_id)}`));
+    const todo = extras.filter((p) => !taken.has(`${p.b}:${p.v}`));
+    let added = 0;
+    for (const p of todo) {
+      await saveCourseUnder(vals, String(vals['Course Name']).trim(), code,
+        { branch_id: p.b, vertical_id: p.v }, levels);
+      added += 1;
+    }
+    const already = extras.length - todo.length;
+    return added
+      ? `Course updated and added under ${added} more vertical${added > 1 ? 's' : ''}${already ? ` (${already} already had it)` : ''}`
+      : 'Course updated — every vertical you ticked already has it';
   },
 });
 
