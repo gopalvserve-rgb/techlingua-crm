@@ -73,7 +73,7 @@ describe('Lead sheet — Duplicates panel', () => {
     expect(screen.getByText('Duplicates')).toBeTruthy();
     expect(screen.getByText('1 open')).toBeTruthy();
     expect(screen.getByTestId('duplicate-row-202')).toBeTruthy();
-    expect(screen.getByText('#202 Asha R')).toBeTruthy();
+    expect(screen.getByTestId('duplicate-link-202').textContent).toBe('Asha R');
     expect(screen.getByText(/Merge into this lead/)).toBeTruthy();
   });
 
@@ -86,8 +86,8 @@ describe('Lead sheet — Duplicates panel', () => {
     render(<DuplicatePanel leadId={202} />);
     await waitFor(() => screen.getByTestId('duplicate-of'));
     expect(screen.getByText(/This lead is a duplicate of/)).toBeTruthy();
-    expect(screen.getByText('#201 Asha Rao')).toBeTruthy();
-    expect(screen.getByText(/Merge into #201/)).toBeTruthy();
+    expect(screen.getByTestId('duplicate-of-link').textContent).toContain('Asha Rao');
+    expect(screen.getByText(/Merge into Asha Rao/)).toBeTruthy();
   });
 
   it('RBAC: without lead.merge the panel is read-only — no merge buttons', async () => {

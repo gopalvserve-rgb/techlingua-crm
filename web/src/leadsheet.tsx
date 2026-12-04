@@ -91,8 +91,13 @@ function LeadMessagesTab({ leadId, channel }: { leadId: number; channel: 'whatsa
   );
 }
 
-export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onClose, onChanged }: { leadId: number; mode?: 'view' | 'edit'; initialTab?: LeadTab; onClose: () => void; onChanged?: () => void }) {
+export function LeadSheet({ leadId: openLeadId, mode: initialMode = 'view', initialTab, onClose, onChanged }: { leadId: number; mode?: 'view' | 'edit'; initialTab?: LeadTab; onClose: () => void; onChanged?: () => void }) {
   const { can } = useAuth();
+  // FB-2026-041 — WHICH lead this sheet is showing. It starts as the one that was opened, but the
+  // Duplicates panel can send the sheet to the lead this one duplicates ("if you want to see about
+  // this lead, then click on 267 lead, go there and see its status"), so it is state, not the prop.
+  const [leadId, setLeadId] = useState(openLeadId);
+  useEffect(() => { setLeadId(openLeadId); }, [openLeadId]);
   const ref = useRef_();
   const [lead, setLead] = useState<any>(null);
   const [tab, setTab] = useState<LeadTab>(initialTab ?? 'activity');
@@ -657,7 +662,11 @@ export function LeadSheet({ leadId, mode: initialMode = 'view', initialTab, onCl
             {!editing && canEditLead && <button className="btn primary" onClick={() => setMode('edit')}><Ic k="pencil" />Edit</button>}
             {editing && <button className="btn primary" onClick={saveEdits} disabled={busy || !canUpdate}>{checkS}Save changes</button>}
           </div>
-          <DuplicatePanel leadId={lead.id} onChanged={() => { load(); onChanged?.(); }} />
+          {/* FB-2026-041 (client, 2 Dec) — the duplicate's reference is a LINK: it swaps this sheet
+              over to that lead. It was already written as a link but nothing was ever passed for it
+              to do, so clicking it did nothing — "first make it a clickable". */}
+          <DuplicatePanel leadId={lead.id} onChanged={() => { load(); onChanged?.(); }}
+            onOpenLead={(id) => { setLeadId(id); setMode('view'); setTab('activity'); setEdits({}); setMoreOpen(false); }} />
           <div className="sheet-sec lead-history" data-testid="lead-history" ref={historyRef}>
             <h5>History <span className="sub" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 500 }}>· notes and red flags can be added without editing the lead</span></h5>
             <div className="seltabs">

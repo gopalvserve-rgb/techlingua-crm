@@ -252,7 +252,11 @@ export function DuplicatePanel({ leadId, onChanged, onOpenLead }: {
         {rep.counts.merged > 0 && <span className="bdg b-gray" style={{ marginLeft: 6 }}>{rep.counts.merged} merged</span>}
       </h5>
 
-      {/* this lead IS a duplicate of another one */}
+      {/* this lead IS a duplicate of another one.
+          FB-2026-041 (client, 2 Dec): "267 is not a number, it is your internal table … if you
+          want to see about this lead, then click on 267 lead, go there and see its status. First
+          make it a clickable." So the lead is named and phoned here, the row number follows it
+          quietly as the reference it is, and the whole thing opens that lead in this sheet. */}
       {rep.duplicate_of && (
         <div data-testid="duplicate-of" style={{
           display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 10px',
@@ -261,15 +265,18 @@ export function DuplicatePanel({ leadId, onChanged, onOpenLead }: {
           <span className="bdg b-amber">Duplicate</span>
           <span>
             This lead is a duplicate of{' '}
-            <a className="mlink" onClick={() => onOpenLead?.(rep.duplicate_of!.id)}>
-              #{rep.duplicate_of.id} {rep.duplicate_of.full_name}
+            <a className="mlink" data-testid="duplicate-of-link" title="Open this lead and see its status"
+              onClick={() => onOpenLead?.(rep.duplicate_of!.id)}>
+              <b>{rep.duplicate_of.full_name}</b>
+              {rep.duplicate_of.phone ? <span className="mono"> · {rep.duplicate_of.phone}</span> : null}
             </a>
+            <span className="sub"> (lead no. {rep.duplicate_of.id})</span>
             {rep.merged_into_id ? ' — already merged into it.' : '.'}
           </span>
           {canMerge && !rep.merged_into_id && (
             <button className="btn" style={{ marginLeft: 'auto' }}
               onClick={() => setMerge({ target: rep.duplicate_of!.id, source: leadId })}>
-              <Ic k="refresh" />Merge into #{rep.duplicate_of.id}
+              <Ic k="refresh" />Merge into {rep.duplicate_of.full_name}
             </button>
           )}
         </div>
@@ -281,9 +288,10 @@ export function DuplicatePanel({ leadId, onChanged, onOpenLead }: {
           display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', padding: '8px 10px',
           borderRadius: 8, background: 'var(--surface-3)', fontSize: 12.5, marginBottom: 6,
         }}>
-          <a className="mlink" onClick={() => onOpenLead?.(d.id)}>#{d.id} {d.full_name}</a>
+          <a className="mlink" data-testid={`duplicate-link-${d.id}`} title="Open this lead and see its status"
+            onClick={() => onOpenLead?.(d.id)}><b>{d.full_name}</b></a>
           <span className="mono">{d.phone}</span>
-          <span className="sub">{d.stage_name || '—'} · {d.owner_name || 'Unassigned'} · {d.campaign_name}</span>
+          <span className="sub">{d.stage_name || '—'} · {d.owner_name || 'Unassigned'} · {d.campaign_name} · lead no. {d.id}</span>
           {canMerge && (
             <button className="btn" style={{ marginLeft: 'auto' }}
               onClick={() => setMerge({ target: leadId, source: d.id })}>
@@ -303,7 +311,7 @@ export function DuplicatePanel({ leadId, onChanged, onOpenLead }: {
             <span className="bdg b-green">{ACTION_LABEL[m.action] ?? m.action}</span>
             <span>
               from {m.channel}
-              {m.source_lead_id ? ` · lead #${m.source_lead_id}` : ''}
+              {m.source_lead_id ? ` · from lead no. ${m.source_lead_id}` : ''}
               {m.reopened ? ' · lead re-opened' : ''}
             </span>
             <span className="sub">{fmtDT(m.created_at)}{m.actor_name ? ` · by ${m.actor_name}` : ''}</span>
