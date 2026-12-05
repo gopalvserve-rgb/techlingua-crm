@@ -25,6 +25,8 @@ interface Ev {
   sms_enabled: boolean; email_enabled: boolean; whatsapp_enabled: boolean;
   sms_template_id: number | null; email_template_id: number | null; whatsapp_template_id: number | null;
   sms_template_name: string | null; email_template_name: string | null; whatsapp_template_name: string | null;
+  /** FB-2026-005 (b) — the DLT-approved SMS templates registered for this event, on or off. */
+  sms_dlt: Array<{ id: number; name: string; active: boolean }> | null;
 }
 
 const CATS = ['Leads', 'Academics', 'Fees', 'Certificates', 'Calls'];
@@ -66,6 +68,12 @@ export function NotificationEvents() {
   const chanCell = (r: Ev, c: 'sms' | 'email' | 'whatsapp'): Cell => {
     const on = !!(r as any)[`${c}_enabled`];
     const tid = (r as any)[`${c}_template_id`] as number | null;
+    // FB-2026-005 (b) — on SMS, the DLT-approved template registered for this event is what the
+    // gateway will actually accept, and the send path already prefers it; the picker below it is
+    // only the fallback for an event with no DLT template. Say both, instead of showing a picker
+    // that lists one demo template and nothing the client made.
+    const dlt = c === 'sms' ? (r.sms_dlt ?? []) : [];
+    const live = dlt.filter((t) => t.active);
     return {
       node: (
         <div className="ne-chan" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -74,12 +82,29 @@ export function NotificationEvents() {
               onChange={() => save(r.event_key, { [`${c}_enabled`]: !on })} />
             <span className="slider" />
           </label>
-          <select className="ne-tpl" value={tid ?? ''} disabled={!editable}
-            data-testid={`ne-${r.event_key}-${c}-tpl`}
-            onChange={(e) => save(r.event_key, { [`${c}_template_id`]: e.target.value ? Number(e.target.value) : null })}>
-            <option value="">— template —</option>
-            {byChannel(c).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
+          <div style={{ display: 'grid', gap: 3, minWidth: 0 }}>
+            {dlt.length > 0 && (
+              <div data-testid={`ne-${r.event_key}-dlt`} style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {dlt.map((t) => (
+                  <span key={t.id} className={`bdg ${t.active ? 'b-green' : 'b-gray'}`}
+                    title={t.active
+                      ? `This DLT template is sent for this event. Edit it under Communication › SMS Templates.`
+                      : `This DLT template is registered for this event but switched OFF under Communication › SMS Templates.`}>
+                    {t.name}{t.active ? '' : ' · off'}
+                  </span>
+                ))}
+              </div>
+            )}
+            <select className="ne-tpl" value={tid ?? ''} disabled={!editable}
+              data-testid={`ne-${r.event_key}-${c}-tpl`}
+              title={live.length
+                ? 'Used only when no DLT template above fits the lead’s branch and vertical.'
+                : undefined}
+              onChange={(e) => save(r.event_key, { [`${c}_template_id`]: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">{live.length ? '— fallback template —' : '— template —'}</option>
+              {byChannel(c).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </div>
         </div>
       ),
     };
@@ -87,6 +112,15 @@ export function NotificationEvents() {
 
   return (
     <>
+
+      {/* FB-2026-005 (b) — where each channel's template actually comes from, in one line. */}
+      <div className="empty-note" style={{ textAlign: 'left', marginBottom: 10 }} data-testid="ne-where-templates">
+        <b>SMS</b> uses the DLT-approved template registered for the event under <b>Communication &rsaquo; SMS
+        Templates</b> (shown in the SMS column — grey means it is switched off there, so nothing is sent).
+        The picker beside it is the fallback, used only when no DLT template fits the lead&rsquo;s branch and
+        vertical. <b>Email</b> and <b>WhatsApp</b> use the template you pick here, from <b>Engagement &rsaquo;
+        Message Templates</b>.
+      </div>
 
       <div className="filters" style={{ marginBottom: 12 }}>
         <EnumMulti label="Category" icon="grid" value={fCats}
@@ -100,7 +134,9 @@ export function NotificationEvents() {
       <TableCard fill title="Notification Events" icon="bell" listKey="notification-events"
         more={<ListActions onRefresh={after} onExport={() => downloadObjectsCsv('notification-events.csv', rows.map((r) => ({
           event: r.name, category: r.category, trigger: r.trigger_desc, recipient: r.recipient, wiring: r.trigger_status,
-          sms: r.sms_enabled ? 'on' : 'off', sms_template: r.sms_template_name || '',
+          sms: r.sms_enabled ? 'on' : 'off',
+          sms_dlt_templates: (r.sms_dlt ?? []).map((t) => `${t.name}${t.active ? '' : ' (off)'}`).join(', '),
+          sms_fallback_template: r.sms_template_name || '',
           email: r.email_enabled ? 'on' : 'off', email_template: r.email_template_name || '',
           whatsapp: r.whatsapp_enabled ? 'on' : 'off', whatsapp_template: r.whatsapp_template_name || '',
         })))} />}

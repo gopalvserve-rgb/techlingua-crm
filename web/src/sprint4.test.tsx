@@ -276,6 +276,35 @@ describe('Message Templates — the screen renders', () => {
 
 /* ============ QA-10 (Sprint 4) — the TEMPLATE form persists ============== */
 
+/**
+ * FB-2026-005 (c) (Md Alam, 24 Nov 2026) — "this message template, this message template is for
+ * WhatsApp or SMS as well … this channel is showing only three. And how will you create an email
+ * template? Make it your option. It is not clear once." Email was always in the Channel picker;
+ * nothing on the screen said what picking it would give him, or that one list holds all three.
+ */
+describe('FB-2026-005 (c) — Add Template says what each channel means', () => {
+  it('the Channel field carries a hint, and it names all three in one list', () => {
+    render(<TemplateModal onClose={() => undefined} onSaved={() => undefined} />);
+    expect(screen.getByTestId('t-channel-hint').textContent)
+      .toContain('pick the channel here to create that kind of template');
+  });
+
+  it('picking Email says it needs a Subject — the answer to "how will you create an email template?"', () => {
+    render(<TemplateModal onClose={() => undefined} onSaved={() => undefined} />);
+    fireEvent.change(control('Channel'), { target: { value: 'email' } });
+    const hint = screen.getByTestId('t-channel-hint').textContent!;
+    expect(hint).toContain('EMAIL template');
+    expect(hint).toContain('Subject');
+    expect(control('Subject')).toBeTruthy();
+  });
+
+  it('picking SMS points at the DLT screen, which is where the gateway texts live', () => {
+    render(<TemplateModal onClose={() => undefined} onSaved={() => undefined} />);
+    fireEvent.change(control('Channel'), { target: { value: 'sms' } });
+    expect(screen.getByTestId('t-channel-hint').textContent).toContain('SMS Templates');
+  });
+});
+
 describe('QA-10 — Add Template: every field it renders is SENT', () => {
   it('renders the WhatsApp-specific fields (Meta template name + params)', async () => {
     render(<TemplateModal onClose={() => undefined} onSaved={() => undefined} />);

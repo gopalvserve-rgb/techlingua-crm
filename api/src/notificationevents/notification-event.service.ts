@@ -75,9 +75,18 @@ export class NotificationEventService {
               COALESCE(c.whatsapp_enabled, e.default_whatsapp) AS whatsapp_enabled,
               c.sms_template_id, c.email_template_id, c.whatsapp_template_id,
               ts.name AS sms_template_name, te.name AS email_template_name, tw.name AS whatsapp_template_name,
-              (SELECT string_agg(st.name, ', ' ORDER BY st.name) FROM sms_template st
-                WHERE st.deleted_at IS NULL AND st.is_active
-                  AND st.trigger_event = ANY(CASE WHEN e.event_key = 'new_lead_created' THEN ARRAY['new_lead_created','lead_created'] ELSE ARRAY[e.event_key] END)) AS sms_dlt_templates
+              -- FB-2026-005 (b) (Md Alam, 24 Nov 2026, chased 3 Dec "2nd point still pending"):
+              -- "whatever template I have to send, that template will be shown here … that
+              -- template should also be shown here." His 23 DLT-approved SMS templates live in
+              -- Communication › SMS Templates, and fire() already PREFERS them over the mapped
+              -- message_template — but the screen only ever listed message_template rows, of
+              -- which this org has one. Every DLT template registered for the event now comes
+              -- back with it, switched ON or OFF, so the screen can say what really goes out.
+              (SELECT json_agg(json_build_object('id', st.id, 'name', st.name, 'active', st.is_active)
+                               ORDER BY st.is_active DESC, st.name)
+                 FROM sms_template st
+                WHERE st.deleted_at IS NULL
+                  AND st.trigger_event = ANY(CASE WHEN e.event_key = 'new_lead_created' THEN ARRAY['new_lead_created','lead_created'] ELSE ARRAY[e.event_key] END)) AS sms_dlt
          FROM notification_event e
          LEFT JOIN notification_event_config c
            ON c.event_key = e.event_key AND c.org_id = $1 AND c.vertical_id IS NULL

@@ -241,6 +241,15 @@ export function TemplateModal({ initial, onClose, onSaved }: {
                 <option value="sms">SMS</option>
                 <option value="email">Email</option>
               </select>
+              {/* FB-2026-005 (c) (Md Alam, 24 Nov 2026) — "this message template, this message
+                  template is for WhatsApp or SMS as well … how will you create an email template?
+                  Make it your option. It is not clear." It always could; nothing said so. */}
+              <div className="fhint" data-testid="t-channel-hint">
+                {channel === 'email' ? 'An EMAIL template — it needs a Subject as well as the body, and goes out over your SMTP settings.'
+                  : channel === 'sms' ? 'An SMS template for the generic SMS sender. DLT-approved texts for the gateway are created under Communication › SMS Templates.'
+                  : 'A WhatsApp template — it carries the approved template name and language from Meta.'}
+                {' '}This one list holds all three: pick the channel here to create that kind of template.
+              </div>
             </div>
             <div className="fld">
               <label htmlFor="t-name">Template Name <span className="star">*</span></label>
