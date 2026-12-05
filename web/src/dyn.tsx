@@ -172,7 +172,11 @@ const fmtDate = (v?: string | null) => {
   return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 };
 
-const LEAD_COLS = ['Lead', 'Phone & Actions', 'Branch', 'Course', 'Vertical · Pipeline', 'Campaign', 'Source', 'FB Page', 'FB Campaign', 'FB Ad', 'Score', 'Lead Counsellor', 'Stage', 'Status', 'Last Call Disposition', 'Next follow-up', 'Created on'];
+// FB-2026-045 (Md Alam, 4 Dec 2026) — "where is the email ID showing in this? … you have not made
+// a field of email ID in the front". The Add Lead form asks for an Email ID and the lead score even
+// awards +5 for "Email captured", but the address itself was nowhere on the screen: not a column
+// here, and not a field on the lead sheet. It is a column now (hide it from Columns if unwanted).
+const LEAD_COLS = ['Lead', 'Phone & Actions', 'Email', 'Branch', 'Course', 'Vertical · Pipeline', 'Campaign', 'Source', 'FB Page', 'FB Campaign', 'FB Ad', 'Score', 'Lead Counsellor', 'Stage', 'Status', 'Last Call Disposition', 'Next follow-up', 'Created on'];
 
 /* Client update #4 — task/follow-up priority (colour-coded like lead priority). */
 const PRIO_CLASS: Record<string, string> = { high: 'b-rose', medium: 'b-amber', low: 'b-cyan' };
@@ -254,6 +258,10 @@ function leadRow(l: any, openLead?: (id: number, mode?: 'view' | 'edit', tab?: '
           onFlag={onFlag ? () => onFlag(l) : undefined} flagged={!!l.is_red_flagged}
           onWaCloud={onWaCloud ? () => onWaCloud(l) : undefined} />
       </div>), sort: String(l.phone ?? '') } as Cell,
+    // FB-2026-045 — the lead's email address, as a mail link when there is one.
+    l.email
+      ? { node: <a href={`mailto:${l.email}`} onClick={(e) => e.stopPropagation()} title={String(l.email)}>{l.email}</a>, sort: String(l.email) } as Cell
+      : '—',
     dn(l.branch_name, l.branch_deleted) || '—',
     // client 10 Nov 2026 (point 2) — no master course yet? show what Facebook / the import sent.
     l.course_name || (l.course_text

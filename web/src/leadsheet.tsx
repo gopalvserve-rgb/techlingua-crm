@@ -439,6 +439,20 @@ export function LeadSheet({ leadId: openLeadId, mode: initialMode = 'view', init
                   ? <PhoneInput value={String(ed('whatsapp_phone') ?? '')} onChange={(v) => setEdits((x) => ({ ...x, whatsapp_phone: v }))} />
                   : <div className="iv"><span className="mono">{lead.whatsapp_phone || '—'}</span></div>}
               </div>
+              {/* FB-2026-045 (Md Alam, 4 Dec 2026) — "where is the email ID showing in this? …
+                  you have not made a field of email ID in the front". The Add Lead form asks for
+                  an Email ID and Lead Scoring gives +5 for "Email captured", but the address was
+                  only ever reachable as the Email button's mailto link. It is a field now, beside
+                  the phone numbers, and editable on Edit like the rest of the contact details. */}
+              <div className="f"><label>Email</label>
+                {canUpdate
+                  ? <div className="iv"><input type="email" value={String(ed('email') ?? '')} data-testid="lead-email-input"
+                      placeholder="name@example.com"
+                      onChange={(e) => setEdits((x) => ({ ...x, email: e.target.value }))} /></div>
+                  : <div className="iv" data-testid="lead-email">
+                      {lead.email ? <a href={`mailto:${lead.email}`}>{lead.email}</a> : <span>—</span>}
+                    </div>}
+              </div>
               {/* UAT-R3 #18 — Alternate Mobile Number is a stored contact field (lead.alt_phone), shown + editable here beside the primary mobile / WhatsApp. */}
               <div className="f"><label>Alt. Mobile</label>
                 {canUpdate
