@@ -88,8 +88,31 @@ describe('FB-2026-009 / 030 / 040 / 043 — the page scrolls; the table keeps it
     expect(b).not.toContain('max-content');
   });
 
-  it('one long value still cannot stretch a column across the screen', () => {
-    expect(lastBlock('.card:has(>.tbl-scroll) .tbl td')).toContain('max-width');
+  /**
+   * Round 3 — "name column is still not fixed" / "lead column is not fixed" (both 4 Dec, after
+   * round 2 was live). `overflow-wrap:anywhere` is the one wrapping value that also collapses a
+   * cell's MIN-CONTENT width, so once round 2 put the card back to the width of the page the auto
+   * table layout crushed the lead's name to one character per line. It must never come back.
+   */
+  it('a cell may not be squeezed to one letter per line — no `anywhere` on a table cell', () => {
+    const b = lastBlock('.card:has(>.tbl-scroll) .tbl td');
+    expect(b).not.toContain('overflow-wrap:anywhere');
+    expect(b).toContain('overflow-wrap:break-word');
+    // the round-1 cap existed only to contain `width:max-content`, which round 2 removed
+    expect(b).toContain('max-width:none');
+  });
+
+  it('no table-cell rule in force lets a cell break between any two letters', () => {
+    // the round-1 rule is still in the file as history; only the LAST block for a selector counts
+    const inForce = new Map<string, string>();           // one selector → the last block for it
+    for (const [sels, dec] of BLOCKS) {
+      for (const sel of sels.split(',').map((s) => s.trim()).filter((s) => /\.tbl\b/.test(s))) {
+        inForce.set(sel, dec);
+      }
+    }
+    const offenders = [...inForce].filter(([, dec]) =>
+      /overflow-wrap:\s*anywhere|word-break:\s*break-all/.test(dec)).map(([sel]) => sel);
+    expect(offenders).toEqual([]);
   });
 
   it('the column header is locked to the table box', () => {

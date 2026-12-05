@@ -1581,3 +1581,36 @@ a.fb-thumb:hover{border-color:var(--primary)}
 .tbl-topscroll{overflow-x:auto;overflow-y:hidden;height:14px;margin:0 0 2px;position:sticky;top:0;z-index:4;background:var(--surface)}
 .tbl-topscroll::-webkit-scrollbar{height:10px}
 .tbl-topscroll::-webkit-scrollbar-thumb{background:var(--border-strong,#c7cbe0);border-radius:6px}
+/* ============================================================================
+ * …AND A LEAD'S NAME IS NOT SHATTERED INTO ONE LETTER PER LINE
+ * — FB-2026-009 round 3 + FB-2026-043 round 2 (both 4 Dec 2026, after round 2 went live).
+ *
+ *   FB-2026-043 (17:13 IST) "name column is still not fixed pls check and fix"
+ *   FB-2026-009 (01:14 IST) "lead column is not fixed checked and fixed it"
+ *
+ * His FB-2026-045 recording, filmed on Leads that same night, shows exactly what he means:
+ * the LEAD column is squeezed to the width of a single character and "Sachi Nishad" is printed
+ * down the page, one letter per line, with the row three hundred pixels tall.
+ *
+ * The cause is the one round-1 rule that round 2 did not undo:
+ *
+ *     .card:has(>.tbl-scroll) .tbl td{max-width:min(460px,55vw);overflow-wrap:anywhere}
+ *
+ * `overflow-wrap:anywhere` is the one wrapping value that also COLLAPSES a cell's min-content
+ * width — a column may be made as narrow as one character, because the browser is allowed to
+ * break between any two letters. On 3 Dec that was invisible: the card was `width:max-content`,
+ * so the table was given all the width it asked for and nothing was ever squeezed. Round 2 put
+ * the card back to the width of the page (rightly — that was the sideways-sliding screen), and
+ * from that moment the table had to FIT instead of overflowing, so the auto table layout paid
+ * for the fixed columns (phone numbers, badges, the action icons, all `nowrap`) by crushing the
+ * one column that had said it could break anywhere: the lead's name.
+ *
+ * Both halves of that rule were only ever there to contain `max-content`, which is gone:
+ *   · `max-width` is dropped — a column sizes to its content again, and a table wider than its
+ *     box scrolls sideways inside `.tbl-scroll`, exactly as it did before 3 Dec;
+ *   · `overflow-wrap` becomes `break-word`, which still breaks a single unbreakable value (a
+ *     long URL, a run-on reference) rather than letting it blow the layout out, but — unlike
+ *     `anywhere` — does NOT lower the column's min-content width, so a real name is laid out
+ *     from its words and can never be shattered.
+ * ==========================================================================*/
+.card:has(>.tbl-scroll) .tbl td{max-width:none;overflow-wrap:break-word}
