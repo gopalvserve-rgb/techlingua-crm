@@ -6044,6 +6044,9 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
   const [feePlanEditFor, setFeePlanEditFor] = useState<number | null>(null); // edit -> PlanDetailModal
   const [feeCollectFor, setFeeCollectFor] = useState<number | null>(null);   // collect -> CollectModal
   const [feeReceiptView, setFeeReceiptView] = useState<any | null>(null);    // view -> ReceiptViewModal
+  // FB-2026-018 (a) — the header "Collect payment" button picks the enrolment when there is
+  // more than one still owing, instead of dropping the user on a tab.
+  const [collectPick, setCollectPick] = useState(false);
   const canStatusManage = can('student.status_manage');
   const canApproveAdm = can('admission.approve');
   const journeyData = useFetch<any>(tab === 'admission' ? `/students/${student.id}/admission-journey` : null, [student.id, tab]);
@@ -6123,6 +6126,40 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
   const ac = prof?.academics;
   const att = ac?.attendance;
   const fees = prof?.fees;
+  /**
+   * FB-2026-018 (a) — "if you have given 'collect Payment' tab in upper row then this should be
+   * functional to collect the payment". The header button only ran `setTab('fees')`: it moved you
+   * to a tab and left you to find the ₹ icon on the right row. It now COLLECTS.
+   *
+   * A payment is always collected against ONE enrolment (POST /fees/collect takes enrolment_id),
+   * so the button resolves which one from the profile it already has in hand:
+   *   · exactly one enrolment still owes money  -> open the payment dialog on it straight away;
+   *   · more than one                           -> a small picker (course · enrolment no · balance);
+   *   · none                                    -> say so instead of opening an empty dialog.
+   * A cancelled / withdrawn / dropped-out course is never collectible, matching the green
+   * Collect Payment button on the enrolment row (enrolmentfees.tsx: active + balance > 0).
+   */
+  const DEAD_FOR_COLLECT = ['cancelled', 'withdrawn', 'dropped_out'];
+  const dueEnrolments: any[] = ((fees?.enrolments ?? []) as any[]).filter((e: any) =>
+    Number(e.outstanding_minor ?? 0) > 0
+    && !DEAD_FOR_COLLECT.includes(String(e.course_status ?? ''))
+    && String(e.status ?? '') !== 'cancelled');
+  const quickCollect = () => {
+    setTab('fees');
+    if (dueEnrolments.length === 1) { setFeeCollectFor(Number(dueEnrolments[0].id)); return; }
+    if (dueEnrolments.length > 1) { setCollectPick(true); return; }
+    toast(fees?.enrolments?.length
+      ? 'Nothing to collect — every course fee for this student is fully paid.'
+      : 'This student is not linked to an enrolment yet, so there is no fee to collect.', true);
+  };
+  // The dialog opens with the balance already typed in, whichever button opened it.
+  const collectDefaultAmount = feeCollectFor != null
+    ? (() => {
+        const e = ((fees?.enrolments ?? []) as any[]).find((x: any) => Number(x.id) === Number(feeCollectFor));
+        const bal = Number(e?.outstanding_minor ?? 0);
+        return bal > 0 ? (bal / 100).toFixed(2) : undefined;
+      })()
+    : undefined;
   // FB-2026-018 (client, 28 Nov 2026) — the tab order he read out from his own document:
   // "First, the overview, contact, family, address, ID & documents, education, academics …
   // then course enrolment, fees, attendance." Fee Management used to lead the rail only
@@ -6219,7 +6256,8 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
               {canEdit && <button className="btn" onClick={() => setShowTransfer(true)}><Ic k="swap" />Transfer student</button>}
               {onEdit && <button className="btn" onClick={() => { onEdit(full); onClose(); }}><Ic k="pencil" />Edit full profile</button>}
               {/* S2 (client 3 Sep) — quick actions */}
-              {can('fee.collect') && <button className="btn primary" onClick={() => setTab('fees')} data-testid="stu-quick-collect"><Ic k="rupee" />Collect payment</button>}
+              {/* FB-2026-018 (a) — this button now opens the payment dialog itself. */}
+              {can('fee.collect') && <button className="btn primary" onClick={quickCollect} data-testid="stu-quick-collect"><Ic k="rupee" />Collect payment</button>}
               {canEdit && <button className="btn" onClick={() => { setTab('enrollments'); setAddEnrol(true); }} data-testid="stu-quick-enrol"><Ic k="plus" />Enroll in course</button>}
             </div>
           </div>
@@ -6872,7 +6910,31 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
       {/* dev/80 — Fee Management actions on the Fees tab reuse the standalone modals + endpoints. */}
       {feePlanFor != null && <EnrolmentFeeSetupModal enrolmentId={feePlanFor} onClose={() => setFeePlanFor(null)} onSaved={() => { setFeePlanFor(null); loadProfile(); }} />}
       {feePlanEditFor != null && <PlanDetailModal id={feePlanEditFor} onClose={() => setFeePlanEditFor(null)} onChanged={loadProfile} />}
-      {feeCollectFor != null && <CollectModal enrolmentId={feeCollectFor} onClose={() => setFeeCollectFor(null)} onSaved={() => { setFeeCollectFor(null); loadProfile(); }} />}
+      {/* FB-2026-018 (a) — scoped to this student (leadId) and opened with the balance filled in. */}
+      {feeCollectFor != null && <CollectModal enrolmentId={feeCollectFor} defaultAmount={collectDefaultAmount}
+        leadId={full.lead_id != null ? Number(full.lead_id) : undefined}
+        onClose={() => setFeeCollectFor(null)} onSaved={() => { setFeeCollectFor(null); loadProfile(); onChanged(); }} />}
+      {/* FB-2026-018 (a) — which course is the money for? Only shown when more than one owes. */}
+      {collectPick && (
+        <DetailModal title="Collect payment — which course?" icon="rupee" width={560} onClose={() => setCollectPick(false)}>
+          <div className="notice" style={{ marginBottom: 10 }}>
+            <Ic k="rupee" /><div>{full.full_name} has <b>{dueEnrolments.length}</b> course enrollments with a balance. Pick the one this payment is for.</div>
+          </div>
+          <table className="minitbl"><thead><tr>
+            <th>Roll Number</th><th>Enrolment Number</th><th>Course</th><th>Balance</th><th></th>
+          </tr></thead>
+            <tbody>{dueEnrolments.map((e: any) => (
+              <tr key={e.id} data-testid={`collect-pick-row-${e.id}`}>
+                <td className="mono">{e.student_vertical_no ?? '—'}</td>
+                <td className="mono">{e.enrolment_no ?? '—'}</td>
+                <td><b className="nm">{e.course_name ?? '—'}</b><div className="sub">{[e.branch_name, e.vertical_name].filter(Boolean).join(' › ') || '—'}</div></td>
+                <td><b style={{ color: '#b91c1c' }}>{money(e.outstanding_minor)}</b></td>
+                <td><button className="btn sm primary" data-testid={`collect-pick-${e.id}`}
+                  onClick={() => { setCollectPick(false); setFeeCollectFor(Number(e.id)); }}><Ic k="rupee" />Collect</button></td>
+              </tr>
+            ))}</tbody></table>
+        </DetailModal>
+      )}
       {feeReceiptView && <ReceiptViewModal r={feeReceiptView} onClose={() => setFeeReceiptView(null)} />}
       {enrolStatusFor && (
         <ChangeEnrolmentStatusModal student={full} enrolment={enrolStatusFor} canManageSensitive={canStatusManage}
