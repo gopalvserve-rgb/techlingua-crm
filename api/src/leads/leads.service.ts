@@ -595,11 +595,13 @@ export class LeadsService {
    * user who may reassign can. Per the NeoDove open-lead rule, reassigning an open lead
    * moves ownership immediately.
    */
-  async reassign(id: number, ownerId: number, actorId: number, scope: ResolvedScope) {
+  async reassign(id: number, ownerId: number, actorId: number, scope: ResolvedScope, note?: unknown) {
     if (!Number.isInteger(Number(ownerId)) || Number(ownerId) <= 0) {
       throw new BadRequestException('owner_id (the user to reassign the lead to) is required');
     }
-    const out = await this.update(id, { owner_id: Number(ownerId) }, actorId, scope);
+    // FB-2026-027 — the remark typed in the Reassign box travels with the owner change and
+    // lands on the 'assign' timeline row (NOT as a separate note).
+    const out = await this.update(id, { owner_id: Number(ownerId), assign_note: note }, actorId, scope);
     // Notification Events — a counsellor was assigned. dedupe on owner so re-assigning to a
     // DIFFERENT counsellor fires again, but a no-op re-save does not.
     await this.notifEvents?.safeFire('lead_assigned', { lead_id: Number(id), dedupe: `${id}:${ownerId}` });
@@ -1017,7 +1019,7 @@ export class LeadsService {
   /** Bulk REASSIGN — every in-scope selected lead to one active, in-scope user. Reuses the
    *  per-lead reassign path (active-user guard + 'assign' activity + SLA touch); idempotent
    *  (a lead already owned by the target is skipped). */
-  async bulkReassign(leadIds: unknown, toUserId: number, actorId: number, scope: ResolvedScope) {
+  async bulkReassign(leadIds: unknown, toUserId: number, actorId: number, scope: ResolvedScope, note?: unknown) {
     const ids = this.normIds(leadIds);
     const to = Number(toUserId);
     if (!Number.isInteger(to) || to <= 0) throw new BadRequestException('to_user_id (the user to reassign to) is required');
@@ -1027,7 +1029,8 @@ export class LeadsService {
     let reassigned = 0;
     for (const r of rows) {
       if (Number(r.owner_id ?? 0) === to) continue; // already there — idempotent no-op
-      await this.update(Number(r.id), { owner_id: to }, actorId, scope);
+      // FB-2026-027 — the bulk Reassign box has the same remark, on every lead it moves.
+      await this.update(Number(r.id), { owner_id: to, assign_note: note }, actorId, scope);
       await this.db.query(
         `INSERT INTO audit_log (org_id, actor_id, entity_type, entity_id, action, before, after)
          VALUES ($1,$2,'lead',$3,'transfer',$4,$5)`,
@@ -1137,7 +1140,9 @@ export class LeadsService {
     const params: unknown[] = [];
     const set = (col: string, val: unknown) => { params.push(val); sets.push(`${col} = $${params.length}`); };
 
-    const activities: Array<{ type: string; from: unknown; to: unknown }> = [];
+    // FB-2026-027 — an activity row may now carry its own `note` (the remark typed at re-assign).
+    // It is NOT `dto.note`, which is the Notes tab and writes a separate type='note' row.
+    const activities: Array<{ type: string; from: unknown; to: unknown; note?: string | null }> = [];
     const fieldChanges: Record<string, { from: unknown; to: unknown }> = {};
 
     // dev/95 item 2 — the auto-status rule keys off the new stage's TYPE (won|lost|open),
@@ -1195,7 +1200,28 @@ export class LeadsService {
         await assertActiveUser(this.db, ownerId, 'owner_id');
       }
       set('owner_id', ownerId);
-      activities.push({ type: 'assign', from: { owner_id: before.owner_id }, to: { owner_id: ownerId } });
+      /**
+       * FB-2026-027 — "the lead counsellor changes, but there is no history in the activities …
+       * lead counsellor changed by Md Alam — what did he change? WHICH counsellor? the whole
+       * history should come here."  The row only ever held `{ owner_id: 7 }` → `{ owner_id: 12 }`,
+       * ids the timeline never printed, so it read "Lead assigned · by Md Alam" and said nothing.
+       * The counsellors' NAMES are now denormalised onto the row at write time — the same thing
+       * stage_change and status_change have always done ({ id, name }) — so the history stays
+       * true even if a user is later renamed or deactivated. The remark typed in the Reassign
+       * box rides on the SAME row, so "who, from whom, to whom, and why" is one line.
+       */
+      const prevOwner = before.owner_id == null ? null
+        : await this.db.one<{ name: string }>(`SELECT name FROM "user" WHERE id = $1`, [Number(before.owner_id)]);
+      const nextOwner = ownerId == null ? null
+        : await this.db.one<{ name: string }>(`SELECT name FROM "user" WHERE id = $1`, [ownerId]);
+      const assignNote = typeof dto.assign_note === 'string' && dto.assign_note.trim()
+        ? String(dto.assign_note).trim().slice(0, 1000) : null;
+      activities.push({
+        type: 'assign',
+        from: { owner_id: before.owner_id, name: prevOwner?.name ?? null },
+        to: { owner_id: ownerId, name: nextOwner?.name ?? null },
+        note: assignNote,
+      });
     }
     if (dto.team_id !== undefined) set('team_id', dto.team_id == null ? null : Number(dto.team_id));
     // dev/117 (#195): Lead SOURCE is editable from the edit form. A change is scope-checked
@@ -1279,10 +1305,12 @@ export class LeadsService {
         : { rows: [before] };
       for (const a of activities) {
         await c.query(
-          `INSERT INTO lead_activity (lead_id, org_id, branch_id, actor_id, type, from_value, to_value)
-           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          // FB-2026-027 — `note` carries the remark typed at re-assign on the SAME row.
+          `INSERT INTO lead_activity (lead_id, org_id, branch_id, actor_id, type, from_value, to_value, note)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
           [id, org, before.branch_id, actorId, a.type,
-            a.from == null ? null : JSON.stringify(a.from), a.to == null ? null : JSON.stringify(a.to)],
+            a.from == null ? null : JSON.stringify(a.from), a.to == null ? null : JSON.stringify(a.to),
+            a.note ?? null],
         );
       }
       if (dto.note) {

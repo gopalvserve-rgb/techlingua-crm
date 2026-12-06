@@ -27,7 +27,24 @@ export function activityTitle(a: Activity, sourceName?: string): { tt: string; t
     case 'create': return { tt: `Lead captured${sourceName ? ` from ${sourceName}` : ''}`, td: a.note || 'Lead created' };
     case 'stage_change': return { tt: `Stage moved → ${a.to_value?.name ?? ''}`, td: a.from_value?.name ? `From ${a.from_value.name}` : 'Stage updated' };
     case 'status_change': return { tt: `Status → ${a.to_value?.name ?? ''}`, td: a.from_value?.name ? `From ${a.from_value.name}` : 'Status updated' };
-    case 'assign': return { tt: a.to_value?.owner_id ? 'Lead assigned' : 'Lead Counsellor cleared', td: 'Lead Counsellor change' };
+    /**
+     * FB-2026-027 — "the lead counsellor changes, but there is no history in the activities …
+     * Lead counsellor changed by Md Alam — what did he change? WHICH counsellor? the whole
+     * history should come here." It used to read "Lead assigned · Lead Counsellor change",
+     * naming nobody. The names are written onto the row (see leads.service.ts) and the remark
+     * typed in the Reassign box is the row's own `note`; older rows that carry only ids still
+     * render their old wording.
+     */
+    case 'assign': {
+      const toName = a.to_value?.name as string | undefined;
+      const fromName = a.from_value?.name as string | undefined;
+      if (!a.to_value?.owner_id) {
+        return { tt: fromName ? `Lead Counsellor cleared — was ${fromName}` : 'Lead Counsellor cleared', td: a.note || 'Lead Counsellor change' };
+      }
+      const tt = toName ? `Lead Counsellor → ${toName}` : 'Lead assigned';
+      const td = fromName ? `From ${fromName}` : a.from_value?.owner_id ? 'Reassigned' : 'First assignment';
+      return { tt, td: a.note ? `${td} · ${a.note}` : td };
+    }
     // dev/133 BUG FIX #8 — a task and a follow-up share the follow_up table; the timeline label
     // must reflect the REAL type. The activity carries `kind` ('task' | 'follow_up') written at
     // create/update time — a task now reads "Task …", not "Follow-up …".
@@ -829,6 +846,9 @@ export function LeadSheet({ leadId: openLeadId, mode: initialMode = 'view', init
 function ReassignModal({ lead, users, onClose, onDone }:
   { lead: any; users: Named[]; onClose: () => void; onDone: () => void }) {
   const [ownerId, setOwnerId] = useState<number | undefined>(undefined);
+  // FB-2026-027 — "there should be an option of notes … you can put any notes that you want to
+  // re-assign … the same notes that came here (in the activities)".
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Activity[] | null>(null);
   const options = selectableUsers(users, lead.owner_id).filter((u) => Number(u.id) !== Number(lead.owner_id));
@@ -841,7 +861,7 @@ function ReassignModal({ lead, users, onClose, onDone }:
     if (!ownerId) return toast('Pick a user to reassign this lead to', true);
     setBusy(true);
     try {
-      await api.post(`/leads/${lead.id}/reassign`, { owner_id: ownerId });
+      await api.post(`/leads/${lead.id}/reassign`, { owner_id: ownerId, note: note.trim() || undefined });
       toast('Lead reassigned');
       onDone();
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
@@ -863,14 +883,25 @@ function ReassignModal({ lead, users, onClose, onDone }:
               {options.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </div>
+          {/* FB-2026-027 — the reason for the hand-over, saved onto the lead's Activities row. */}
+          <div className="fld">
+            <label htmlFor="reassign-note">Notes <span className="fhint">why this lead is moving — shown in the lead&apos;s Activities</span></label>
+            <textarea id="reassign-note" className="ainp" rows={3} data-testid="reassign-note"
+              placeholder="e.g. Shifting to the Vikaspuri counsellor — student walked in there"
+              value={note} onChange={(e) => setNote(e.target.value)} />
+          </div>
           {history && history.length > 0 && (
             <div className="fld">
               <label>Assignment history</label>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, color: 'var(--text-muted)' }}>
                 {history.slice(0, 5).map((a) => (
                   <div key={a.id}>
-                    {fmtDT(a.occurred_at)} — {a.to_value?.owner_id ? `assigned to ${nameOfUser(a.to_value.owner_id) ?? `#${a.to_value.owner_id}`}` : 'Lead Counsellor cleared'}
+                    {fmtDT(a.occurred_at)} — {a.to_value?.owner_id
+                      ? `${a.from_value?.name || nameOfUser(a.from_value?.owner_id) ? `from ${a.from_value?.name ?? nameOfUser(a.from_value?.owner_id)} ` : ''}to ${a.to_value?.name ?? nameOfUser(a.to_value.owner_id) ?? `#${a.to_value.owner_id}`}`
+                      : 'Lead Counsellor cleared'}
                     {a.actor_name ? ` (by ${a.actor_name})` : ''}
+                    {/* FB-2026-027 — the remark typed when the lead was handed over. */}
+                    {a.note ? <div style={{ fontStyle: 'italic' }}>&ldquo;{a.note}&rdquo;</div> : null}
                   </div>
                 ))}
               </div>

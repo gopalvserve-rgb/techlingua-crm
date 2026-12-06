@@ -136,13 +136,16 @@ export function BulkTransferModal({ ids, onDone, onClose }: { ids: number[]; onD
 /** Bulk reassign modal (N selected leads → one active, in-scope user). */
 export function BulkReassignModal({ ids, onDone, onClose }: { ids: number[]; onDone: () => void; onClose: () => void }) {
   const [to, setTo] = useState<number[]>([]);
+  // FB-2026-027 — the same Notes box as the single Reassign dialog; it lands on every moved
+  // lead's Activities row, next to who moved it and from which counsellor to which.
+  const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const target = to[0];
   const go = async () => {
     if (!target) return;
     setBusy(true);
     try {
-      const r = await api.post<{ reassigned: number; skipped: number; already: number }>(`/leads/bulk/reassign`, { lead_ids: ids, to_user_id: Number(target) });
+      const r = await api.post<{ reassigned: number; skipped: number; already: number }>(`/leads/bulk/reassign`, { lead_ids: ids, to_user_id: Number(target), note: note.trim() || undefined });
       toast(`${r.reassigned} lead${r.reassigned === 1 ? '' : 's'} reassigned${r.already ? ` · ${r.already} already owned` : ''}${r.skipped ? ` · ${r.skipped} skipped` : ''}`);
       onDone(); onClose();
     } catch (e: any) { toast(e.message, true); } finally { setBusy(false); }
@@ -157,6 +160,11 @@ export function BulkReassignModal({ ids, onDone, onClose }: { ids: number[]; onD
           </div>
           <div className="fld"><label>Reassign to</label>
             <UserPicker value={to} onChange={setTo} multiple={false} placeholder="Search a user…" />
+          </div>
+          <div className="fld"><label htmlFor="bulk-reassign-note">Notes <span className="fhint">why these leads are moving — shown in each lead&apos;s Activities</span></label>
+            <textarea id="bulk-reassign-note" className="ainp" rows={3} data-testid="bulk-reassign-note"
+              placeholder="e.g. Counsellor on leave — covering until Monday"
+              value={note} onChange={(e) => setNote(e.target.value)} />
           </div>
         </div>
         <div className="af">

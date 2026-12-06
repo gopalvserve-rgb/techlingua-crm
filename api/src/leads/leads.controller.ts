@@ -105,8 +105,9 @@ export class LeadsController {
 
   /** Reassign ALL selected leads to one active, in-scope user. */
   @Post('bulk/reassign') @RequirePermission('lead.assign')
-  bulkReassign(@Body() dto: { lead_ids?: number[]; to_user_id?: number }, @CurrentUser() u: U, @CurrentScope() s: ResolvedScope) {
-    return this.leads.bulkReassign(dto?.lead_ids, Number(dto?.to_user_id), u.id, s);
+  bulkReassign(@Body() dto: { lead_ids?: number[]; to_user_id?: number; note?: string }, @CurrentUser() u: U, @CurrentScope() s: ResolvedScope) {
+    // FB-2026-027 — optional remark, kept on each lead's 'assign' timeline row.
+    return this.leads.bulkReassign(dto?.lead_ids, Number(dto?.to_user_id), u.id, s, dto?.note);
   }
 
   /** Pause ALL selected leads (park out of distribution + SLA/escalation sweeps). */
@@ -186,10 +187,11 @@ export class LeadsController {
   // to someone), distinct from `lead.update`. Writes the 'assign' activity + audit entry.
   @Post(':id/reassign') @RequirePermission('lead.assign') @ScopedEntity('lead')
   reassign(
-    @Param('id', ParseIntPipe) id: number, @Body() dto: { owner_id?: number },
+    // FB-2026-027 — `note` is the remark typed at re-assign; it rides on the 'assign' row.
+    @Param('id', ParseIntPipe) id: number, @Body() dto: { owner_id?: number; note?: string },
     @CurrentUser() u: U, @CurrentScope() s: ResolvedScope,
   ) {
-    return this.leads.reassign(id, Number(dto?.owner_id), u.id, s);
+    return this.leads.reassign(id, Number(dto?.owner_id), u.id, s, dto?.note);
   }
 
   // Users row action #7 — BULK reassign: move EVERY lead owned by from_user_id to
