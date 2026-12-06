@@ -6818,7 +6818,12 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                 {/* Client Aug 2026 (#4b) — the SAME columns as the Course Enrollment list:
                     Roll No, Enrolment No, Branch, Vertical, Course, Level, Total, Net, Fee Plan,
                     Due, Status (+ Actions). Aligns the fee view with dev/109/115. */}
-                <th>Roll Number</th><th>Enrolment Number</th><th>Branch</th><th>Vertical</th><th>Course</th><th>Level</th><th>Total Fee</th><th>Net Fee</th><th>Fee Plan</th><th>Due Fee</th><th>Status</th><th>Actions</th>
+                {/* FB-2026-037 (b) — "I got to know how much discount was given here, because it
+                    is not showing here, please show it here." Course Enrollment prints the discount
+                    under Total Fee; Fee Management showed ₹51,000 then ₹46,000 with the ₹5,000
+                    nowhere, so the figure had to be worked out in the reader's head. The three
+                    money columns now read in his order: Total Fee → Discount → Net Fee. */}
+                <th>Roll Number</th><th>Enrolment Number</th><th>Branch</th><th>Vertical</th><th>Course</th><th>Level</th><th>Total Fee</th><th>Discount</th><th>Net Fee</th><th>Fee Plan</th><th>Due Fee</th><th>Status</th><th>Actions</th>
               </tr></thead>
                 <tbody>{fees.enrolments.map((e: any) => (
                   <tr key={e.id} data-testid={`fee-enrol-row-${e.id}`}>
@@ -6829,6 +6834,13 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     <td>{e.course_name ?? '—'}</td>
                     <td>{e.level_summary ? <b>{e.level_summary}</b> : <span className="sub">{'—'}</span>}</td>
                     <td>{money(e.total_fee_minor ?? e.gross_fee_minor ?? e.fee_minor)}</td>
+                    {/* FB-2026-037 (b) — the discount given, in the same words the enrolment uses:
+                        the amount taken off, and the percentage when it was given as one. */}
+                    <td data-testid={`fee-discount-${e.id}`}>{(() => {
+                      const d = Number(e.discount_amount_minor ?? e.discount_minor ?? 0);
+                      if (d <= 0) return <span className="sub">—</span>;
+                      return <><b style={{ color: '#b45309' }}>− {money(d)}</b>{e.discount_type === 'percent' ? <div className="sub" style={{ fontSize: 10 }}>{Number(e.discount_value)}%</div> : null}</>;
+                    })()}</td>
                     <td><b>{money(e.net_fee_minor)}</b></td>
                     <td>{e.payment_plan ?? '—'}</td>
                     <td><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`fee-due-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b></td>
