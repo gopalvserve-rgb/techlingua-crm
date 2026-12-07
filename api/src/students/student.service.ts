@@ -20,6 +20,7 @@ import { assembleAdmissionJourney } from '../enrolments/admission-journey.util';
 import { computeEnrolmentDiscount, EnrolmentDiscountType } from '../enrolments/discount.util';
 import { DiscountScope, MasterLevel, ResolvedLevel, resolveLevels, sumLevelDiscounts, sumLevelFees, sumLevelExamFees } from '../enrolments/level.util';
 import { Frequency, PlanType, generateSchedule } from '../paymentplans/schedule.util';
+import { attachBalanceAfter } from '../fees/as-at';
 import { recordPlanHistory } from '../paymentplans/plan.service';
 import { FinanceSettingsService } from '../finance/finance-settings.service';
 import { DiscountMasterService } from '../finance/discount-master.service';
@@ -730,7 +731,7 @@ export class StudentService {
       // Management dues list and the Course Enrollment section expose via the column chooser.
       receipts = await this.db.query<any>(
         `SELECT fr.id, fr.receipt_no, fr.amount_minor, fr.mode, fr.reference, fr.received_at,
-                fr.note, u.name AS received_by_name, e.enrolment_no,
+                fr.note, fr.enrolment_id, u.name AS received_by_name, e.enrolment_no,
                 br.name AS branch_name, vt.name AS vertical_name, co.name AS course_name,
                 svi.student_vertical_no, e.payment_plan, e.net_fee_minor, e.course_status,
                 e.exam_fee_minor, (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0))::bigint AS total_payable_minor,
@@ -748,7 +749,18 @@ export class StudentService {
            LEFT JOIN student_vertical_id svi ON svi.student_id = $2::bigint AND svi.vertical_id = e.vertical_id
           WHERE fr.enrolment_id = ANY($1::bigint[]) AND fr.deleted_at IS NULL
           ORDER BY fr.received_at DESC`, [enrolmentIds, sid]);
-      receipts = receipts.map((r: any) => ({ ...r, lead_name: student.full_name ?? null }));
+      // FB-2026-018 (b) / FB-2026-047 / FB-2026-049 — "in inside fee receipt the amount is locked
+      // and fixed but in summury fee reciept still amount is bieng changed in their row".
+      // He is right, and it was an INCONSISTENCY, not a missing column: the printed receipt and the
+      // standalone Fee Collection screen have shown "Due After Payment" (the balance as at THAT
+      // receipt) since 5 Nov, while this list printed `outstanding_minor` — today's balance for the
+      // enrolment — identically on every row, so every older receipt's balance moved the moment a
+      // new payment was taken. The figure needs NO new column and NO rewriting of history: it is
+      // derived from the receipts in ISSUE order by `paidAsAtMinor`, the same pure function the
+      // receipt PDF uses (see fees/as-at.ts for why that tiebreak on id matters — same-day receipts
+      // all carry midnight). Raw, unclamped, exactly like FeeService.list's balance_minor; the
+      // screen clamps at zero.
+      receipts = attachBalanceAfter(receipts).map((r: any) => ({ ...r, lead_name: student.full_name ?? null }));
     }
     const netFee = enrolments.reduce((s: number, e: any) => s + Number(e.net_fee_minor ?? 0), 0);
     const collected = receipts.reduce((s: number, r: any) => s + Number(r.amount_minor ?? 0), 0);

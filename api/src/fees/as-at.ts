@@ -67,3 +67,38 @@ export function paidAsAtMinor(all: AsAtReceipt[], cur: AsAtReceipt): number {
   for (const r of all) if (isAtOrBefore(r, cur)) total += Number(r.amount_minor);
   return total;
 }
+
+/**
+ * FB-2026-018 (b) / FB-2026-047 / FB-2026-049 — "in inside fee receipt the amount is locked and
+ * fixed but in summury fee reciept still amount is bieng changed in their row".
+ *
+ * Attach, to every receipt row of a LIST, the two figures a receipt list owes the reader:
+ *   · `paid_as_at_minor`     — received against that enrolment up to and including this receipt;
+ *   · `balance_after_minor`  — what was still due as at this receipt (its `total_payable_minor`
+ *                              minus the above). RAW, not clamped, exactly like
+ *                              FeeService.list's `balance_minor`; the screen clamps at zero.
+ *
+ * Rows of SEVERAL enrolments may be mixed in one list (the student profile lists every receipt of
+ * every enrolment), so the running total is kept PER ENROLMENT — a payment on the Chinese course
+ * must not reduce the balance printed on a German-course receipt. Rows with no enrolment are
+ * grouped under 0 together, which is what `paidAsAtMinor` would do for them anyway.
+ *
+ * Pure, over rows: the lesson at the top of this file. No clock, no database.
+ */
+export interface AsAtRow extends AsAtReceipt {
+  enrolment_id?: number | string | null;
+  total_payable_minor?: number | string | null;
+}
+
+export function attachBalanceAfter<T extends AsAtRow>(rows: T[]): Array<T & { paid_as_at_minor: number; balance_after_minor: number }> {
+  const byEnrol = new Map<number, T[]>();
+  for (const r of rows) {
+    const k = Number(r.enrolment_id ?? 0);
+    const arr = byEnrol.get(k);
+    if (arr) arr.push(r); else byEnrol.set(k, [r]);
+  }
+  return rows.map((r) => {
+    const paid = paidAsAtMinor(byEnrol.get(Number(r.enrolment_id ?? 0)) ?? [], r);
+    return { ...r, paid_as_at_minor: paid, balance_after_minor: Number(r.total_payable_minor ?? 0) - paid };
+  });
+}

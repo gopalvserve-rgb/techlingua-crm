@@ -6014,7 +6014,11 @@ function SiblingsSection({ studentId, branchId, verticalId, canEdit }: { student
 // Course · Level · Total Fee · Net Fee · Fee Plan · Due Fee · Status), matching the Fee Management
 // dues list; a few list-specific extras (Batch, Enrolled, LMS, Amount, Mode, Received, Actions) follow.
 const ENROL_COL_LABELS = ['Roll Number', 'Enrolment Number', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Payment Status', 'Status', 'Batch', 'Enrolled', 'LMS', 'Actions'];
-export const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Status', 'Paid Amount', 'Mode', 'Received', 'Date', 'Actions'];
+// FB-2026-018 (b) / FB-2026-049 — 'Due After Payment' is the balance as at THIS receipt:
+// locked, and the same figure the printed receipt and the Fee Collection screen already show.
+// 'Due Fee' keeps its meaning — today's balance for the enrolment — and is deliberately NOT renamed:
+// the Course Enrollment and Fee Management lists call it that too, and the new name says what it is.
+export const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Status', 'Paid Amount', 'Due After Payment', 'Mode', 'Received', 'Date', 'Actions'];
 
 export function StudentDetailModal({ student, onClose, onChanged, onEdit, initialTab }: { student: any; onClose: () => void; onChanged: () => void; onEdit?: (s: any) => void; initialTab?: string }) {
   const { can } = useAuth();
@@ -6885,6 +6889,12 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                       <b style={{ color: Number(r.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }}>{money(r.outstanding_minor ?? 0)}</b>,
                       r.course_status ? renderCell(studentStatusCell(r.course_status)) : '—',
                       <b>{money(r.amount_minor)}</b>,
+                      // FB-2026-018 (b) / FB-2026-049 — what was STILL DUE as at this receipt. It
+                      // does not move when the next payment is taken, and it is the same number the
+                      // receipt itself prints (both come from paidAsAtMinor, receipts in issue order).
+                      r.balance_after_minor == null
+                        ? <span className="sub" data-testid={`receipt-due-after-${r.id}`}>{'—'}</span>
+                        : <b data-testid={`receipt-due-after-${r.id}`}>{money(Math.max(0, Number(r.balance_after_minor)))}</b>,
                       r.mode,
                       dt(r.received_at),
                       dmy(r.received_at), // dev — item #2 receipt/payment Date (date-only)
