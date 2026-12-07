@@ -21,7 +21,18 @@ export class NumberingController {
     return {
       kinds: Object.entries(KIND_DEFAULTS).map(([key, d]) => ({ key, label: d.label })),
       series: await this.svc.list(),
+      // FB-2026-037 — the three CODE-based identifiers (Student ID, Roll Number, Enrolment Number)
+      // now have a row on this screen too. They are a separate list, not number_series rows: their
+      // code comes from a master, so they have no prefix / next number / branch scope to edit.
+      coded: await this.svc.listCoded(),
     };
+  }
+
+  /** FB-2026-037 — save one coded series (whether the year appears, how many digits). */
+  @Post('coded')
+  @RequirePermission('settings.update')
+  saveCoded(@Body() dto: any, @CurrentUser() me: Me) {
+    return this.svc.saveCoded(dto, Number(me.id));
   }
 
   @Post()

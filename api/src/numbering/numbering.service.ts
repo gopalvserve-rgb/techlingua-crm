@@ -137,12 +137,43 @@ export function formatNumber(
 //      format is DASH-joined with the plain CALENDAR YEAR and a 3-digit sequence.
 // CALENDAR year is taken in IST (the org is India-only) so the number reads the local year.
 export type CodedScope = 'student' | 'roll' | 'enrolment';
+export const CODED_SCOPES: CodedScope[] = ['student', 'roll', 'enrolment'];
 
-/** PURE — the client's `<CODE>-<YEAR>-<NNN>` format (calendar year, 3-digit zero-pad). */
-export function formatCoded(code: string, year: number, seq: number): string {
+/**
+ * FB-2026-037 (re-opened 6 Dec 2026) — "YES i want this i dont want year in any series so make it
+ * editable". What a coded series lets the org decide. The CODE itself stays where it is (Masters ›
+ * Courses / Verticals, and Settings for the centre code) — that is what the format is for.
+ */
+export interface CodedCfg { include_year: boolean; padding: number }
+export const CODED_DEFAULT: CodedCfg = { include_year: true, padding: 3 };
+
+/** Where a coded series takes its CODE from, in the words the screen uses. */
+export const CODED_SCOPE_DEF: Record<CodedScope, { label: string; codeFrom: string }> = {
+  student:   { label: 'Student IDs (code-based)',    codeFrom: 'the Student ID centre code in Settings' },
+  roll:      { label: 'Roll Numbers',                codeFrom: "the vertical's Code in Masters › Verticals" },
+  enrolment: { label: 'Enrolment Numbers',           codeFrom: "the course's Code in Masters › Courses" },
+};
+
+/**
+ * PURE — the client's `<CODE>-<YEAR>-<NNN>` format. With `include_year` off the year is left out
+ * altogether (`DCH016-001`), which is what he asked for; `padding` is how many digits the serial
+ * carries. Defaults are the 2026 behaviour exactly: year on, 3 digits.
+ */
+export function formatCoded(code: string, year: number, seq: number, cfg: CodedCfg = CODED_DEFAULT): string {
   const c = String(code ?? '').trim().toUpperCase() || 'X';
-  return `${c}-${year}-${String(seq).padStart(3, '0')}`;
+  const pad = Math.min(12, Math.max(0, Number(cfg.padding ?? 3)));
+  const body = String(seq).padStart(pad, '0');
+  return cfg.include_year === false ? `${c}-${body}` : `${c}-${year}-${body}`;
 }
+
+/**
+ * The year bucket a serial is counted in. `coded_number_seq` is keyed (org, scope, code, YEAR), so
+ * taking the year OUT of the printed number while leaving the counter per-year would restart at 001
+ * every January and mint a number that looks like one already issued. With the year off every
+ * serial of a code therefore shares the reserved bucket 0 — one counter for ever — seeded above the
+ * highest serial that code has issued in any year (see allocateCoded).
+ */
+export const NO_YEAR_BUCKET = 0;
 
 /** PURE — the IST calendar year for a moment (org is India-only; the number reads the local year). */
 export function istYear(at: Date): number {
@@ -253,30 +284,103 @@ export class NumberingService {
   }
 
   /**
+   * The org's settings for a coded series. Missing row = today's behaviour (year on, 3 digits),
+   * so a database that has never seen the Settings screen mints exactly what it minted before.
+   */
+  async codedConfig(scope: CodedScope): Promise<CodedCfg> {
+    const orgId = await this.orgId();
+    const r = await this.db.one<{ include_year: boolean; padding: number }>(
+      `SELECT include_year, padding FROM coded_number_config
+        WHERE org_id = $1::bigint AND scope = $2::varchar`, [orgId, scope]);
+    return r ? { include_year: r.include_year !== false, padding: Number(r.padding) } : { ...CODED_DEFAULT };
+  }
+
+  /**
    * ALLOCATE the next CODE-based number (`<CODE>-<YEAR>-<NNN>`) for the client ID re-model.
    * One INSERT ... ON CONFLICT DO UPDATE, so the row lock on (org, scope, code, year) is the
    * mutex — no read-modify-write, no race. Pass the caller's tx client so the sequence rolls
    * back with the row that used it (an abandoned save must not burn a number). CALENDAR-year
    * (IST) based; sequence is per (scope, code, year) so two courses/verticals never collide.
+   *
+   * FB-2026-037 — with the year switched OFF for this scope the serial is counted in the reserved
+   * bucket 0 instead, and that bucket is CREATED above the highest serial the code has reached in
+   * any year, so switching the year off can never repeat a number that has already been printed.
+   * (`GREATEST` + a sub-select in the VALUES: on a conflict the DO UPDATE wins and the sub-select
+   * is thrown away, so the seed is read exactly once, when the bucket is born. Still one statement,
+   * so the row lock is still the mutex.)
    */
   async allocateCoded(scope: CodedScope, code: string, client?: PoolClient, now: Date = new Date()): Promise<string> {
     const orgId = await this.orgId();
     const codeNorm = String(code ?? '').trim().toUpperCase() || 'X';
+    const cfg = await this.codedConfig(scope);
     const year = istYear(now);
+    const bucket = cfg.include_year === false ? NO_YEAR_BUCKET : year;
     const q = client
       ? <T>(sql: string, p: unknown[]) => client.query(sql, p as any[]).then((r) => r.rows as T[])
       : <T>(sql: string, p: unknown[]) => this.db.query(sql, p) as Promise<T[]>;
     const out = await q<{ allocated: string }>(
       `INSERT INTO coded_number_seq (org_id, scope, code, year, next_seq)
-       VALUES ($1::bigint, $2::varchar, $3::varchar, $4::int, 2)
+       VALUES ($1::bigint, $2::varchar, $3::varchar, $4::int,
+               GREATEST(2, COALESCE((SELECT max(s.next_seq) FROM coded_number_seq s
+                                      WHERE s.org_id = $1::bigint AND s.scope = $2::varchar
+                                        AND s.code = $3::varchar), 1) + 1))
        ON CONFLICT (org_id, scope, code, year)
        DO UPDATE SET next_seq = coded_number_seq.next_seq + 1, updated_at = now()
        RETURNING next_seq - 1 AS allocated`,
-      [orgId, scope, codeNorm, year],
+      [orgId, scope, codeNorm, bucket],
     );
     const r = out[0];
     if (!r) throw new BadRequestException(`Coded numbering series "${scope}/${codeNorm}" vanished mid-allocation`);
-    return formatCoded(codeNorm, year, Number(r.allocated));
+    return formatCoded(codeNorm, year, Number(r.allocated), cfg);
+  }
+
+  /** FB-2026-037 — the three coded series for the Settings screen, with a live example. */
+  async listCoded() {
+    const orgId = await this.orgId();
+    const rows = await this.db.query<any>(
+      `SELECT scope, include_year, padding, updated_at FROM coded_number_config WHERE org_id = $1::bigint`,
+      [orgId]);
+    const at = new Map(rows.map((r) => [String(r.scope), r]));
+    // One real code per scope, so the example on screen is his own and not an invention.
+    const sample = await this.db.query<{ scope: string; code: string; next_seq: number }>(
+      `SELECT scope, code, next_seq FROM coded_number_seq
+        WHERE org_id = $1::bigint ORDER BY scope, next_seq DESC, code`, [orgId]);
+    const firstCode = new Map<string, { code: string; next_seq: number }>();
+    for (const r of sample) if (!firstCode.has(r.scope)) firstCode.set(r.scope, { code: r.code, next_seq: Number(r.next_seq) });
+    return CODED_SCOPES.map((scope) => {
+      const row = at.get(scope);
+      const cfg: CodedCfg = row ? { include_year: row.include_year !== false, padding: Number(row.padding) } : { ...CODED_DEFAULT };
+      const ex = firstCode.get(scope);
+      return {
+        scope,
+        label: CODED_SCOPE_DEF[scope].label,
+        code_from: CODED_SCOPE_DEF[scope].codeFrom,
+        include_year: cfg.include_year,
+        padding: cfg.padding,
+        configured: !!row,
+        updated_at: row?.updated_at ?? null,
+        example_code: ex?.code ?? null,
+        preview: formatCoded(ex?.code ?? 'CODE', istYear(new Date()), ex ? ex.next_seq : 1, cfg),
+      };
+    });
+  }
+
+  /** FB-2026-037 — save one coded series. Nothing already issued changes; only new numbers. */
+  async saveCoded(dto: any, actorId: number) {
+    const scope = String(dto?.scope ?? '') as CodedScope;
+    if (!CODED_SCOPES.includes(scope)) throw new BadRequestException(`Unknown coded numbering series "${scope}"`);
+    const padding = Number(dto?.padding ?? CODED_DEFAULT.padding);
+    if (!Number.isInteger(padding) || padding < 0 || padding > 12) throw new BadRequestException('Digits must be between 0 and 12');
+    const includeYear = dto?.include_year !== false;
+    const orgId = await this.orgId();
+    await this.db.query(
+      `INSERT INTO coded_number_config (org_id, scope, include_year, padding, updated_by, updated_at)
+       VALUES ($1::bigint, $2::varchar, $3::boolean, $4::int, $5::bigint, now())
+       ON CONFLICT (org_id, scope)
+       DO UPDATE SET include_year = EXCLUDED.include_year, padding = EXCLUDED.padding,
+                     updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [orgId, scope, includeYear, padding, actorId]);
+    return { ok: true };
   }
 
   // ------------------------------------------------------------------ admin CRUD

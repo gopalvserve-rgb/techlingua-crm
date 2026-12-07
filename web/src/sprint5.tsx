@@ -2077,7 +2077,10 @@ export function NumberingCard() {
   const { data, reload } = useFetch<any>('/numbering');
   const [edit, setEdit] = useState<any>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  // FB-2026-037 — the three CODE-based identifiers, edited in their own small dialog.
+  const [codedEdit, setCodedEdit] = useState<any>(null);
   const series = data?.series ?? [];
+  const coded = data?.coded ?? [];
   const canEdit = can('settings.update');
 
   // FB-2026-021: the client asked for a Delete on the series he does not need. The
@@ -2127,7 +2130,11 @@ export function NumberingCard() {
               : { b: ['Org-wide (fallback)', 'b-gray'] },
             { mono: s.preview },
             String(s.next_number),
-            s.reset_period === 'none' ? 'Never' : s.reset_period === 'yearly' ? 'Every year' : 'Every month',
+            // FB-2026-037 — 'fy' (invoices, refunds, vertical-wise Student IDs, royalty invoices)
+            // used to fall through to "Every month", which is where he would have gone looking to
+            // take the year out of those series.
+            s.reset_period === 'none' ? 'Never' : s.reset_period === 'yearly' ? 'Every year'
+              : s.reset_period === 'fy' ? 'Every financial year (Apr–Mar)' : 'Every month',
             { node: !canEdit ? '' : (
               <div className="rowacts">
                 <button className="icon-btn sm" title="Edit" onClick={(e) => { e.stopPropagation(); setEdit(s); }}>
@@ -2146,8 +2153,111 @@ export function NumberingCard() {
             ) },
           ])}
         />
+        {/* FB-2026-037 (re-opened 6 Dec 2026) — "YES i want this i dont want year in any series so
+            make it editable". Student ID, Roll Number and Enrolment Number are not number_series
+            rows: their code comes from a master, so there is no prefix or next number to type.
+            What they DO have is the year and the number of digits, and that is what this edits. */}
+        <h4 style={{ margin: '18px 0 6px' }}>Code-based numbers</h4>
+        <p className="sub" style={{ marginTop: 0 }}>
+          These three take their code from your own masters and add a serial:
+          <b> CODE – YEAR – 001</b>. The code is edited where it lives (a course's Code, a vertical's
+          Code, the Student ID centre code) — here you choose whether the <b>year</b> appears and how
+          many <b>digits</b> the serial has. A number already given out is never re-written — this
+          applies to new ones only — and switching the year off carries the count on instead of
+          restarting it, so a number cannot be repeated.
+        </p>
+        <TableCard
+          title="" icon="doc"
+          cols={['Number', 'Code comes from', 'Next number looks like', 'Year in the number', 'Digits', '']}
+          empty="No code-based numbers"
+          rows={coded.map((c: any): Cell[] => [
+            c.label,
+            { node: <span className="sub">{c.code_from}</span> },
+            { mono: c.preview },
+            c.include_year ? { b: ['Yes', 'b-gray'] } : { b: ['No', 'b-green'] },
+            String(c.padding),
+            { node: !canEdit ? '' : (
+              <div className="rowacts">
+                <button className="icon-btn sm" title="Edit" data-testid={`num-coded-edit-${c.scope}`}
+                  onClick={(e) => { e.stopPropagation(); setCodedEdit(c); }}><Ic k="pencil" /></button>
+              </div>
+            ) },
+          ])}
+        />
       </div>
       {edit && <NumberingModal initial={edit} kinds={data?.kinds ?? []} onClose={() => setEdit(null)} onSaved={reload} />}
+      {codedEdit && <CodedNumberingModal initial={codedEdit} onClose={() => setCodedEdit(null)} onSaved={reload} />}
+    </div>
+  );
+}
+
+/**
+ * FB-2026-037 — the editor for a CODE-based number (Student ID / Roll Number / Enrolment Number).
+ * Two settings only, because everything else about the format comes from the master code.
+ */
+export function CodedNumberingModal({ initial, onClose, onSaved }: {
+  initial: any; onClose: () => void; onSaved?: () => void;
+}) {
+  const [withYear, setWithYear] = useState(initial?.include_year !== false);
+  const [padding, setPadding] = useState(String(initial?.padding ?? 3));
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  const code = String(initial?.example_code || 'CODE');
+  const preview = useMemo(() => {
+    const body = String(1).padStart(Math.max(0, Math.min(12, Number(padding) || 0)), '0');
+    return withYear ? `${code}-${new Date().getFullYear()}-${body}` : `${code}-${body}`;
+  }, [withYear, padding, code]);
+
+  const save = async () => {
+    setErr(''); setBusy(true);
+    try {
+      await api.post('/numbering/coded', { scope: initial.scope, include_year: withYear, padding: Number(padding) });
+      toast('Saved'); onSaved?.(); onClose();
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
+
+  return (
+    <div className="add-scrim">
+      <div className="add-modal" style={{ maxWidth: 560 }}>
+        <div className="ah">
+          <h3><Ic k="doc" />{initial?.label ?? 'Code-based number'}</h3>
+          <button className="ax" onClick={onClose} aria-label="Close"><Ic k="x" /></button>
+        </div>
+        <div className="abody">
+          <div className="notice" style={{ marginBottom: 10 }}><Ic k="bolt" /><div>
+            The code comes from {initial?.code_from}. Numbers already issued keep the number they
+            were given — nothing already printed changes.
+          </div></div>
+          <div className="fld">
+            <label className="chkline" htmlFor="n-coded-year">
+              <input id="n-coded-year" type="checkbox" checked={withYear} data-testid="num-coded-year"
+                onChange={(e) => setWithYear(e.target.checked)} />
+              <span>Put the year in the number</span>
+            </label>
+            <div className="fhint">
+              Off gives <b>{code}-001</b> instead of <b>{code}-{new Date().getFullYear()}-001</b>. With the
+              year off the serial no longer restarts each January — it carries on from the highest one
+              that code has reached, so it can never repeat a number you have given out.
+            </div>
+          </div>
+          <div className="fld">
+            <label htmlFor="n-coded-pad">Digits in the serial</label>
+            <input id="n-coded-pad" className="ainp" type="number" min={0} max={12} value={padding}
+              data-testid="num-coded-padding" onChange={(e) => setPadding(e.target.value)} />
+          </div>
+          <div className="fld">
+            <label>The next one will look like</label>
+            <div className="mono" data-testid="num-coded-preview"><b>{preview}</b></div>
+          </div>
+          {err ? <div className="notice warn"><Ic k="x" /><div>{err}</div></div> : null}
+        </div>
+        <div className="af">
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={busy} onClick={() => void save()} data-testid="num-coded-save">
+            <Ic k="check" />Save
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -2212,9 +2322,13 @@ export function NumberingModal({ initial, kinds, onClose, onSaved }: {
               <select id="n-reset" className="ainp" value={reset} onChange={(e) => setReset(e.target.value)}>
                 <option value="none">Never</option>
                 <option value="yearly">Every year</option>
+                {/* FB-2026-037 — the FY series (INV-, REF-, SID-, ROY-) had no option of their own,
+                    so this box could not show what they were set to. "Never" is how the year comes
+                    OUT of a series: the period is what puts it in. */}
+                <option value="fy">Every financial year (Apr–Mar)</option>
                 <option value="monthly">Every month</option>
               </select>
-              <div className="fhint">The period is written into the number, so numbers stay unique across a reset.</div>
+              <div className="fhint">The period is written into the number, so numbers stay unique across a reset. Choose <b>Never</b> and no year or month appears in the number at all.</div>
             </div>
             <div className="fld">
               <label htmlFor="n-branch">Branch</label>
