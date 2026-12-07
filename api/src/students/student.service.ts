@@ -675,7 +675,13 @@ export class StudentService {
               -- view with the Course Enrollment list): TOTAL payable (net + exam fee, dev/140 item 3)
               -- minus receipts collected. Exam fee is collectible so it counts in the Balance.
               GREATEST(0, (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE((SELECT sum(fr2.amount_minor) FROM fee_receipt fr2
-                     WHERE fr2.enrolment_id = e.id AND fr2.deleted_at IS NULL), 0))::bigint AS outstanding_minor
+                     WHERE fr2.enrolment_id = e.id AND fr2.deleted_at IS NULL), 0))::bigint AS outstanding_minor,
+              -- FB-2026-038 — "how much has he paid so far", per enrolment / per roll number. The
+              -- Due Fee above is the SAME sum subtracted; selecting it separately is what lets the
+              -- two columns sit side by side and add up on screen (and it is the one convention the
+              -- whole app uses: live receipts only, a reversed receipt carries deleted_at).
+              COALESCE((SELECT sum(fr3.amount_minor) FROM fee_receipt fr3
+                     WHERE fr3.enrolment_id = e.id AND fr3.deleted_at IS NULL), 0)::bigint AS paid_minor
          FROM enrolment e
          LEFT JOIN m_course co ON co.id = e.course_id
          LEFT JOIN batch bt ON bt.id = e.batch_id

@@ -6013,11 +6013,12 @@ function SiblingsSection({ studentId, branchId, verticalId, canEdit }: { student
 // The 11 client-requested columns lead the set (Roll Number · Enrolment Number · Branch · Vertical ·
 // Course · Level · Total Fee · Net Fee · Fee Plan · Due Fee · Status), matching the Fee Management
 // dues list; a few list-specific extras (Batch, Enrolled, LMS, Amount, Mode, Received, Actions) follow.
-// FB-2026-047 — 'Exam Fee', because the Due Fee is net fee + exam fee - paid: without it the three
-// money columns cannot be made to add up. Column prefs are keyed by the LABEL (colIds), and
-// mergeColumnOrder puts a label it has not seen at its natural place, so inserting here does not
-// disturb anyone's saved choices.
-export const ENROL_COL_LABELS = ['Roll Number', 'Enrolment Number', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Exam Fee', 'Fee Plan', 'Due Fee', 'Payment Status', 'Status', 'Batch', 'Enrolled', 'LMS', 'Actions'];
+// FB-2026-038 — "how much has he paid so far", per enrolment, as its own column next to Due Fee
+// (it used to be a 10px sub-line under the balance). FB-2026-047 — 'Exam Fee', because the Due Fee
+// is net fee + exam fee - paid: without it the three money columns cannot be made to add up.
+// Column prefs are keyed by the LABEL (colIds), and mergeColumnOrder puts a label it has not seen
+// at its natural place, so inserting here does not disturb anyone's saved choices.
+export const ENROL_COL_LABELS = ['Roll Number', 'Enrolment Number', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Exam Fee', 'Fee Plan', 'Paid Amount', 'Due Fee', 'Payment Status', 'Status', 'Batch', 'Enrolled', 'LMS', 'Actions'];
 // FB-2026-047 — 'Exam Fee' (the Due includes it, so it has to be on the row or the figures do not
 // add up). FB-2026-018 (b) / FB-2026-049 — 'Due After Payment' is the balance as at THIS receipt:
 // locked, and the same figure the printed receipt and the Fee Collection screen already show.
@@ -6633,11 +6634,13 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                       ? <span data-testid={`enrol-exam-fee-${e.id}`}>{money(e.exam_fee_minor)}</span>
                       : <span className="sub" data-testid={`enrol-exam-fee-${e.id}`}>{'—'}</span>,
                     e.payment_plan ?? '—',
+                    // FB-2026-038 — paid so far against this enrolment, its own column.
+                    <b style={{ color: '#15803d' }} data-testid={`enrol-paid-${e.id}`}>{money(e.paid_minor ?? 0)}</b>,
                     // dev/100 (client): Balance / Due Fee = net fee + exam fee - fees paid (the API's
                     // outstanding_minor). FB-2026-047 — the exam fee is named under it, because that
                     // is the money he could not account for: net 1,09,600 - paid 37,600 = 72,000, and
                     // the screen said 82,000 with the 10,000 exam fee nowhere on the row.
-                    <><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`enrol-balance-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b>{Number(e.paid_minor ?? 0) > 0 && <div className="sub" style={{ fontSize: 10 }}>paid {money(e.paid_minor)}</div>}{Number(e.exam_fee_minor ?? 0) > 0 && <div className="sub" style={{ fontSize: 10 }} data-testid={`enrol-due-exam-note-${e.id}`}>incl. {money(e.exam_fee_minor)} exam fee</div>}</>,
+                    <><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`enrol-balance-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b>{Number(e.exam_fee_minor ?? 0) > 0 && <div className="sub" style={{ fontSize: 10 }} data-testid={`enrol-due-exam-note-${e.id}`}>incl. {money(e.exam_fee_minor)} exam fee</div>}</>,
                     renderCell(paymentStatusCell(Number(e.outstanding_minor ?? 0) <= 0 ? 'Paid' : Number(e.paid_minor ?? 0) > 0 ? 'Partial' : 'Unpaid')),
                     <>{renderCell(studentStatusCell(e.course_status))}{e.status === 'cancelled' && e.course_status !== 'cancelled' ? <div className="sub" style={{ fontSize: 10 }}>revenue excl.</div> : null}</>,
                     e.batch_name ?? '—',
@@ -6839,10 +6842,11 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     under Total Fee; Fee Management showed ₹51,000 then ₹46,000 with the ₹5,000
                     nowhere, so the figure had to be worked out in the reader's head. The three
                     money columns now read in his order: Total Fee → Discount → Net Fee. */}
-                {/* FB-2026-047 — Exam Fee: the Due Fee is net fee + exam fee - paid, so without
-                    it the row cannot be checked. On his own record it read Total 1,37,000 /
-                    Net 1,09,600 / Due 82,000 with the 10,000 exam fee nowhere on the screen. */}
-                <th>Roll Number</th><th>Enrolment Number</th><th>Branch</th><th>Vertical</th><th>Course</th><th>Level</th><th>Total Fee</th><th>Discount</th><th>Net Fee</th><th>Exam Fee</th><th>Fee Plan</th><th>Due Fee</th><th>Status</th><th>Actions</th>
+                {/* FB-2026-047 — Exam Fee, and FB-2026-038 — Paid Amount: the Due Fee is
+                    net fee + exam fee - paid, so without those two columns the row cannot be
+                    checked. On his own record it read Total 1,37,000 / Net 1,09,600 / Due 82,000
+                    with the 37,600 paid and the 10,000 exam fee both off the screen. */}
+                <th>Roll Number</th><th>Enrolment Number</th><th>Branch</th><th>Vertical</th><th>Course</th><th>Level</th><th>Total Fee</th><th>Discount</th><th>Net Fee</th><th>Exam Fee</th><th>Fee Plan</th><th>Paid Amount</th><th>Due Fee</th><th>Status</th><th>Actions</th>
               </tr></thead>
                 <tbody>{fees.enrolments.map((e: any) => (
                   <tr key={e.id} data-testid={`fee-enrol-row-${e.id}`}>
@@ -6864,6 +6868,8 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     {/* FB-2026-047 */}
                     <td data-testid={`fee-exam-${e.id}`}>{Number(e.exam_fee_minor ?? 0) > 0 ? money(e.exam_fee_minor) : <span className="sub">{'—'}</span>}</td>
                     <td>{e.payment_plan ?? '—'}</td>
+                    {/* FB-2026-038 — "how much has he paid so far", next to the Due. */}
+                    <td><b style={{ color: '#15803d' }} data-testid={`fee-paid-${e.id}`}>{money(e.paid_minor ?? 0)}</b></td>
                     <td><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`fee-due-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b>{Number(e.exam_fee_minor ?? 0) > 0 ? <div className="sub" style={{ fontSize: 10 }} data-testid={`fee-due-exam-note-${e.id}`}>incl. {money(e.exam_fee_minor)} exam fee</div> : null}</td>
                     <td>{e.course_status ? renderCell(studentStatusCell(e.course_status)) : (e.status ?? '—')}</td>
                     <td><div className="rowacts">
