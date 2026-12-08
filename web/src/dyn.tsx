@@ -6310,11 +6310,23 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
             ['Gender', dash(full.gender)],
             ['Nationality', dash(full.nationality)],
             ['Registration Date', dmy(full.registration_date)],
-            ['Admission Date', dmy(full.admission_date)],
+            // FB-2026-051 — "the admission date should be shown. When the student has been
+            // converted, that is the admission date." It is recorded at conversion now; on the
+            // students converted before that it is derived from the conversion itself, and the
+            // row says so rather than pretending somebody typed it.
+            ['Admission Date', <span data-testid="stu-admission-date">{dmy(full.admission_date)}
+              {full.admission_date && full.admission_date_source === 'converted'
+                ? <span className="sub" style={{ fontSize: 10 }}> (date converted to student)</span> : null}</span>],
             ['Status', renderCell(studentStatusCell(full.status))],
             ['Branch', dash(full.branch_name)],
             ['Vertical', dash(full.vertical_name)],
-            ['Course', dash(full.course_name)],
+            // FB-2026-051 — the course, its levels and its type come from the student's live
+            // enrolment when the student row itself carries none (which is what happens when the
+            // course was chosen in the Convert dialog rather than on the lead).
+            ['Course', <span data-testid="stu-course">{dash(full.course_name)}</span>],
+            ['Course Level', <span data-testid="stu-course-level">{dash(full.course_level_summary)}</span>],
+            ['Course Type', <span data-testid="stu-course-type">{dash(full.course_type)}</span>],
+            ['Training Mode', <span data-testid="stu-training-mode">{dash(full.training_mode_effective ?? full.training_mode)}</span>],
             ['Owner', dash(full.owner_name)],
           ]} />
         </Section>

@@ -444,7 +444,26 @@ export class StudentService {
     const params: unknown[] = [id];
     const w = this.resolver.buildScopeWhere(scope, STUDENT_SCOPE_COLS, params);
     const row = await this.db.one<any>(
-      `SELECT s.*, b.name AS branch_name, v.name AS vertical_name, c.name AS course_name,
+      `SELECT s.*, b.name AS branch_name, v.name AS vertical_name,
+              -- FB-2026-051 (client, 7 Dec) — "see the course is shown here [on the enrolment], it
+              -- is not shown in the [overview]. Neither is the course shown nor is its level
+              -- shown." A student converted from a lead that carried no course of its own had
+              -- s.course_id NULL — the course was chosen in the Convert dialog and lives on the
+              -- ENROLMENT — so the profile's Identity block had nothing to print until somebody
+              -- re-saved Edit profile. The course, its levels, its type and its training mode are
+              -- read from the student's live enrolment when the student row itself has none.
+              COALESCE(c.name, enr.course_name) AS course_name,
+              enr.level_summary AS course_level_summary,
+              -- the course's OWN type, from the enrolment (student.placement_course_type is a
+              -- placement preference under a different heading and is deliberately not used here)
+              enr.course_type AS course_type,
+              COALESCE(NULLIF(s.training_mode, ''), enr.training_mode) AS training_mode_effective,
+              -- "the admission date should be shown. When the student has been converted, that is
+              -- the admission date." Recorded from now on (see convert()); for the students
+              -- converted before this, the conversion timestamp is the honest answer, and the
+              -- screen says which of the two it is showing.
+              COALESCE(s.admission_date, date(s.created_at + interval '330 minutes')) AS admission_date,
+              CASE WHEN s.admission_date IS NOT NULL THEN 'recorded' ELSE 'converted' END AS admission_date_source,
               u.name AS owner_name, bt.name AS batch_name, e.enrolment_no, e.net_fee_minor,
               l.full_name AS lead_name, st.name AS state_name, ci.name AS city_name,
               sd.label AS status_label, sd.lms_access, sd.meaning AS status_meaning,
@@ -463,6 +482,19 @@ export class StudentService {
          LEFT JOIN lead l ON l.id = s.lead_id
          LEFT JOIN state st ON st.id = s.state_id
          LEFT JOIN city  ci ON ci.id = s.city_id
+         -- FB-2026-051 — the student's live enrolment (the newest that is not cancelled/rejected),
+         -- with its course, its chosen levels, its course type and its training mode.
+         LEFT JOIN LATERAL (
+           SELECT ec.name AS course_name, en.course_type, en.training_mode,
+                  (SELECT string_agg(COALESCE(NULLIF(el.label, ''), el.code), ', ' ORDER BY el.ordering, el.id)
+                     FROM enrolment_level el WHERE el.enrolment_id = en.id) AS level_summary
+             FROM enrolment en
+             LEFT JOIN m_course ec ON ec.id = en.course_id
+            WHERE en.deleted_at IS NULL
+              AND (en.student_profile_id = s.id OR en.id = s.enrolment_id)
+              AND en.status NOT IN ('cancelled', 'rejected')
+            ORDER BY en.created_at DESC, en.id DESC LIMIT 1
+         ) enr ON TRUE
         WHERE s.id = $1::bigint AND s.deleted_at IS NULL AND ${w}`,
       params,
     );
@@ -1716,6 +1748,23 @@ export class StudentService {
       }
       const studentMode = trainingMode(dto?.training_mode ?? courseRows.find((r) => r?.training_mode)?.training_mode);
       if (studentMode) await this.db.query(`UPDATE student SET training_mode = $2 WHERE id = $1::bigint`, [Number(out.id), studentMode]);
+      // FB-2026-051 (client, 7 Dec) — "the admission date should be shown. When the student has
+      // been converted, that is the admission date", and "see the course is shown here, it is not
+      // shown in the [overview]". Both were blank on the student row: `courseId` above is read
+      // BEFORE these enrolments exist, so a lead carrying no course of its own left s.course_id
+      // NULL even though a course was picked in the Convert dialog, and nothing ever wrote an
+      // admission date. Written now, and only where the column is still empty — a date or a course
+      // somebody has since typed is never overwritten. Same IST-today convention as the Admissions
+      // path (an admission is an Indian calendar day, not a UTC one).
+      await this.db.query(
+        `UPDATE student
+            SET admission_date = COALESCE(admission_date, $2::date),
+                course_id = COALESCE(course_id, $3::bigint),
+                updated_at = now()
+          WHERE id = $1::bigint`,
+        [Number(out.id), new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10),
+          createdEnrolments.find((ce: any) => ce?.course_id)?.course_id ?? null],
+      );
       // client 11 Nov 2026 — staff Notification Settings: New Student / Course Enrolment
       await staffEvents()?.safeEmit('student_registered', {
         owner_id: ownerId, actor_id: me.id, lead_id: leadId,
