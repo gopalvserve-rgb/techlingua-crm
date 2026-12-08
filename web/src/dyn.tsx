@@ -6872,11 +6872,24 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     })()}</td>
                     <td><b>{money(e.net_fee_minor)}</b></td>
                     {/* FB-2026-047 */}
-                    <td data-testid={`fee-exam-${e.id}`}>{Number(e.exam_fee_minor ?? 0) > 0 ? money(e.exam_fee_minor) : <span className="sub">{'—'}</span>}</td>
+                    {/* FB-2026-038 (re-opened) — the exam fee is now collected under its own head,
+                        so the column says whether it has been taken yet. */}
+                    <td data-testid={`fee-exam-${e.id}`}>{Number(e.exam_fee_minor ?? 0) > 0 ? (
+                      <>
+                        {money(e.exam_fee_minor)}
+                        <div className="sub" style={{ fontSize: 10 }} data-testid={`fee-exam-paid-${e.id}`}>
+                          {Number(e.exam_paid_minor ?? 0) >= Number(e.exam_fee_minor)
+                            ? 'paid'
+                            : Number(e.exam_paid_minor ?? 0) > 0
+                              ? `${money(e.exam_paid_minor)} paid`
+                              : 'not collected yet'}
+                        </div>
+                      </>
+                    ) : <span className="sub">{'—'}</span>}</td>
                     <td>{e.payment_plan ?? '—'}</td>
                     {/* FB-2026-038 — "how much has he paid so far", next to the Due. */}
                     <td><b style={{ color: '#15803d' }} data-testid={`fee-paid-${e.id}`}>{money(e.paid_minor ?? 0)}</b></td>
-                    <td><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`fee-due-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b>{Number(e.exam_fee_minor ?? 0) > 0 ? <div className="sub" style={{ fontSize: 10 }} data-testid={`fee-due-exam-note-${e.id}`}>incl. {money(e.exam_fee_minor)} exam fee</div> : null}</td>
+                    <td><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`fee-due-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b>{Number(e.exam_fee_minor ?? 0) > 0 ? <div className="sub" style={{ fontSize: 10 }} data-testid={`fee-due-exam-note-${e.id}`}>incl. {money(Math.max(0, Number(e.exam_fee_minor) - Number(e.exam_paid_minor ?? 0)))} exam fee{Number(e.exam_paid_minor ?? 0) > 0 ? ' still to come' : ''}</div> : null}</td>
                     <td>{e.course_status ? renderCell(studentStatusCell(e.course_status)) : (e.status ?? '—')}</td>
                     <td><div className="rowacts">
                       {canPlanCreate && <button className="icon-btn sm" title="Fee setup (payment plan)" onClick={() => setFeePlanFor(Number(e.id))}><Ic k="cfg" /></button>}
@@ -6903,7 +6916,12 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                   <tbody>{fees.receipts.map((r: any) => {
                     // Cells aligned 1:1 with RECEIPT_COL_LABELS — only the chosen columns render.
                     const cells: ReactNode[] = [
-                      <span className="mono">{r.receipt_no}</span>,
+                      // FB-2026-038 (re-opened) — an exam-fee receipt is marked: it pays the exam
+                      // fee and is deliberately left out of the instalment schedule.
+                      <>
+                        <span className="mono">{r.receipt_no}</span>
+                        {r.purpose === 'exam_fee' ? <div className="sub" style={{ fontSize: 10 }} data-testid={`receipt-purpose-${r.id}`}>Exam fee</div> : null}
+                      </>,
                       // Roll Number (vertical-code id) for the enrolment this receipt belongs to.
                       <span className="mono" data-testid={`receipt-roll-no-${r.id}`}>{r.student_vertical_no ?? '—'}</span>,
                       // dev/108 #3 — the course-code enrolment number this receipt belongs to.

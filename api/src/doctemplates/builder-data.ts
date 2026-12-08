@@ -67,7 +67,9 @@ export async function loadDocData(db: Db, type: DocType, refId: number): Promise
         total_fee: rs(total), paid_till_date: rs(paid?.p), outstanding: rs(Math.max(0, total - Number(paid?.p ?? 0))),
         received_by: s(r.received_by_name),
       }, s(r.receipt_no), s(r.student_name), {
-        allocation: (alloc.length ? alloc : [{ comp: r.course_name ? `Course fee — ${r.course_name}` : 'Course fee', amount_minor: r.amount_minor }])
+        // FB-2026-038 (re-opened) — an exam-fee receipt has no instalment behind it (that is the
+        // whole point), so the one allocation line it falls back to must not call itself course fee.
+        allocation: (alloc.length ? alloc : [{ comp: (r.purpose === 'exam_fee' ? 'Exam fee' : 'Course fee') + (r.course_name ? ` — ${r.course_name}` : ''), amount_minor: r.amount_minor }])
           .map((a: any) => ({ invoice_no: s(r.invoice_no), fee_component: s(a.comp), amount: rs(a.amount_minor) })),
       });
       return { data, ctx: { branch_id: num(r.branch_id), vertical_id: num(r.vertical_id), course_id: num(r.course_id) } };

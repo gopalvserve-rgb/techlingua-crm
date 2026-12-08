@@ -236,6 +236,8 @@ export class EnrolmentService implements OnApplicationBootstrap {
               e.counsellor_id, u.name AS counsellor_name, q.quote_no,
               e.batch_id, bt.name AS batch_name, bt.trainer_id, tr.name AS trainer_name,
               COALESCE(p.paid_minor, 0) AS paid_minor,
+              COALESCE(p.exam_paid_minor, 0) AS exam_paid_minor,
+              COALESCE(p.course_paid_minor, 0) AS course_paid_minor,
               COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor,
               (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) AS total_payable_minor,
               (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(p.paid_minor, 0) AS balance_minor,
@@ -278,7 +280,11 @@ export class EnrolmentService implements OnApplicationBootstrap {
          LEFT JOIN "user" tr ON tr.id = bt.trainer_id
          LEFT JOIN LATERAL (
            SELECT COALESCE(sum(fr.amount_minor), 0) AS paid_minor, max(fr.received_at) AS last_paid_at,
-                  (array_agg(fr.mode ORDER BY fr.received_at DESC))[1] AS last_mode
+                  (array_agg(fr.mode ORDER BY fr.received_at DESC))[1] AS last_mode,
+                  -- FB-2026-038 (re-opened) — split by head, so 'Record a payment' can say how much
+                  -- of the exam fee is still to come and refuse the rest before the server has to.
+                  COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.purpose = 'exam_fee'), 0) AS exam_paid_minor,
+                  COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.purpose <> 'exam_fee'), 0) AS course_paid_minor
              FROM fee_receipt fr WHERE fr.enrolment_id = e.id AND fr.deleted_at IS NULL
          ) p ON TRUE
         WHERE ${where.join(' AND ')}
@@ -413,7 +419,7 @@ export class EnrolmentService implements OnApplicationBootstrap {
     if (!e) throw new NotFoundException('Enrolment not found');
     const receipts = await this.db.query<any>(
       `SELECT fr.id, fr.receipt_no, fr.amount_minor, fr.mode, fr.reference, fr.received_at,
-              u.name AS received_by_name
+              fr.purpose, u.name AS received_by_name
          FROM fee_receipt fr LEFT JOIN "user" u ON u.id = fr.received_by
         WHERE fr.enrolment_id = $1::bigint AND fr.deleted_at IS NULL
         ORDER BY fr.received_at DESC`,

@@ -1702,6 +1702,12 @@ export function CollectModal({ enrolmentId, installmentId, leadId, defaultAmount
   const meta = useFetch<any>('/fees/meta');
   const [enrolment, setEnrolment] = useState<string>(String(enrolmentId ?? ''));
   const [amount, setAmount] = useState(defaultAmount ?? '');
+  // FB-2026-038 (client, re-opened 7 Dec): "there are no any option to collect exam fee, if we
+  // collect exam fee 10000 it deducts partial from planed installment so make option to collect
+  // seprat exam fee." An enrolment owes two different things and they are collected separately —
+  // the course fee (which the payment plan splits into instalments) and the exam fee (which no
+  // instalment covers). The server caps and applies each head on its own.
+  const [purpose, setPurpose] = useState<'course_fee' | 'exam_fee'>('course_fee');
   const [mode, setMode] = useState('cash');
   const [reference, setReference] = useState('');
   const [receivedAt, setReceivedAt] = useState(new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10));
@@ -1714,6 +1720,35 @@ export function CollectModal({ enrolmentId, installmentId, leadId, defaultAmount
   // item #6 — Branch › Vertical › Course breadcrumb for the chosen enrolment (same path pattern as the receipt modal).
   const chosenPath = chosen ? [chosen.branch_name, chosen.vertical_name, chosen.course_name].filter(Boolean).join(' › ') : '';
   const needsRef = ['cheque', 'upi', 'online'].includes(mode);
+  // What each head still owes. course_paid / exam_paid come from the enrolment list; an older
+  // response that carries neither is all course fee, which is what every receipt used to be.
+  const examMinor = Number(chosen?.exam_fee_minor ?? 0);
+  const examPaid = Number(chosen?.exam_paid_minor ?? 0);
+  const examRoom = Math.max(0, examMinor - examPaid);
+  const coursePaid = Number(chosen?.course_paid_minor ?? chosen?.paid_minor ?? 0);
+  const courseRoom = Math.max(0, Number(chosen?.net_fee_minor ?? 0) - coursePaid);
+  const hasExamFee = examMinor > 0;
+  const room = purpose === 'exam_fee' ? examRoom : courseRoom;
+  /** Switching head re-fills the amount with THAT head's outstanding — the figure the clerk wants
+   *  nine times out of ten, and the only one the server will accept in full. */
+  const pickPurpose = (p: 'course_fee' | 'exam_fee') => {
+    setPurpose(p);
+    const r = p === 'exam_fee' ? examRoom : courseRoom;
+    if (r > 0) setAmount((r / 100).toFixed(2));
+  };
+  // FB-2026-038 — the profile's "Collect payment" opens with the whole balance typed in, and on an
+  // enrolment carrying an exam fee that is MORE than the course fee can take. Trim the untouched
+  // default down to the head that is selected, once, so the first click is not a refusal. Anything
+  // the clerk has typed is left exactly as typed.
+  const [defaultTrimmed, setDefaultTrimmed] = useState(false);
+  useEffect(() => {
+    if (defaultTrimmed || !chosen || !hasExamFee) return;
+    setDefaultTrimmed(true);
+    if (amount && amount === (defaultAmount ?? '') && courseRoom > 0
+        && Math.round(Number(amount) * 100) > courseRoom) {
+      setAmount((courseRoom / 100).toFixed(2));
+    }
+  }, [defaultTrimmed, chosen, hasExamFee, courseRoom, amount, defaultAmount]);
   // dev/143 (client 28aug, item 3 REDO) — the search now FILLS the modal: picking a result sets
   // the enrolment (breadcrumb + fee lines follow) and defaults the amount to the outstanding
   // balance. Previously the search only narrowed a separate <select> the user still had to open,
@@ -1737,8 +1772,11 @@ export function CollectModal({ enrolmentId, installmentId, leadId, defaultAmount
         // UTC clock made a payment taken before 05:30 IST land 'in the future' (client, 1 Nov).
         received_at: receivedAt || undefined,
         note: note || null,
+        // FB-2026-038 — which of the two heads this payment pays.
+        purpose,
         // dev/115 — a per-installment Collect targets THIS installment first, overflow oldest-due.
-        installment_id: installmentId || undefined,
+        // An exam-fee payment is never applied to an instalment, so it carries no target.
+        installment_id: (purpose === 'exam_fee' ? undefined : installmentId) || undefined,
       });
       toast(`Receipt ${r.receipt_no} — ${r.fully_paid ? 'paid in full' : `${fmtINR(r.balance_minor)} outstanding`}`);
       onSaved?.(); onClose();
@@ -1790,17 +1828,38 @@ export function CollectModal({ enrolmentId, installmentId, leadId, defaultAmount
                 <>
                   <div className="fhint"><span className="kl">Branch › Vertical › Course</span> <b>{chosenPath || '—'}</b></div>
                   <div className="fhint">
-                    Net fee {fmtINR(chosen.net_fee_minor)}{Number(chosen.exam_fee_minor ?? 0) > 0 ? ` + exam ${fmtINR(chosen.exam_fee_minor)}` : ''} ·
-                    total payable {fmtINR(Number(chosen.total_payable_minor ?? (Number(chosen.net_fee_minor) + Number(chosen.exam_fee_minor ?? 0))))} · paid {fmtINR(chosen.paid_minor)} ·
+                    Net fee {fmtINR(chosen.net_fee_minor)}{hasExamFee ? ` + exam ${fmtINR(examMinor)}` : ''} ·
+                    total payable {fmtINR(Number(chosen.total_payable_minor ?? (Number(chosen.net_fee_minor) + examMinor)))} · paid {fmtINR(chosen.paid_minor)} ·
                     <b> outstanding {fmtINR(chosen.balance_minor)}</b>. More than the outstanding balance is refused.
                   </div>
+                  {hasExamFee ? (
+                    <div className="fhint" data-testid="collect-heads">
+                      Of that, course fee <b>{fmtINR(courseRoom)}</b> and exam fee <b>{fmtINR(examRoom)}</b> are still to come — collected separately.
+                    </div>
+                  ) : null}
                 </>
               ) : <div className="fhint">Only APPROVED, active enrolments can take money.</div>}
             </div>
+            {hasExamFee ? (
+              <div className="fld span2" data-testid="collect-purpose">
+                <label htmlFor="c-purpose">This payment is for <span className="star">*</span></label>
+                <select id="c-purpose" className="ainp" value={purpose} onChange={(e) => pickPurpose(e.target.value as 'course_fee' | 'exam_fee')}>
+                  <option value="course_fee">Course fee — {fmtINR(courseRoom)} outstanding</option>
+                  <option value="exam_fee">Exam fee — {fmtINR(examRoom)} outstanding{examPaid > 0 ? ` (${fmtINR(examPaid)} already paid)` : ''}</option>
+                </select>
+                <div className="fhint" data-testid="collect-purpose-hint">
+                  {purpose === 'exam_fee'
+                    ? 'The exam fee is not part of the payment plan, so this payment leaves the instalments exactly as they are.'
+                    : 'Course-fee money is applied to the instalments, oldest due first.'}
+                </div>
+              </div>
+            ) : null}
             <div className="fld">
               <label htmlFor="c-amount">Amount (₹) <span className="star">*</span></label>
               <input id="c-amount" className="ainp" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.00" />
-              <div className="fhint">Partial payments are fine.</div>
+              <div className="fhint">
+                Partial payments are fine.{hasExamFee ? ` Up to ${fmtINR(room)} under ${purpose === 'exam_fee' ? 'the exam fee' : 'the course fee'}.` : ''}
+              </div>
             </div>
             <div className="fld">
               <label htmlFor="c-mode">Mode <span className="star">*</span></label>
@@ -1858,6 +1917,8 @@ export function ReceiptViewModal({ r, onClose }: { r: any; onClose: () => void }
             <div><span className="kl">Enrolment</span><span className="kvv">{r.enrolment_no}</span></div>
             <div><span className="kl">Amount</span><span className="kvv">{fmtINR(r.amount_minor)}</span></div>
             <div><span className="kl">Mode</span><span className="kvv">{String(r.mode).toUpperCase()}</span></div>
+            {/* FB-2026-038 (re-opened) — course fee or exam fee; the two are collected separately. */}
+            <div><span className="kl">Paid towards</span><span className="kvv" data-testid="receipt-view-purpose">{r.purpose === 'exam_fee' ? 'Exam fee' : 'Course fee'}</span></div>
             <div><span className="kl">Reference</span><span className="kvv">{r.reference || '—'}</span></div>
             <div><span className="kl">Received</span><span className="kvv">{fmtDateTimeIST(r.received_at)}</span></div>
             <div className="span2"><span className="kl">Branch › Vertical › Course</span><span className="kvv">{path}</span></div>

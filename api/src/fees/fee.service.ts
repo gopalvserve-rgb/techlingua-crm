@@ -8,6 +8,7 @@ import { formatINR, rupeesToMinor } from '../common/money.util';
 import { Letterhead, receiptPdf } from '../pdf/documents';
 import { DocTemplateService } from '../doctemplates/doc-template.service';
 import { paidAsAtMinor } from './as-at';
+import { PURPOSE_LABELS, purposeOf, roomFor, skipsInstallments, type ReceiptPurpose } from './purpose';
 import { assertDateRange, toDateString } from '../common/date.util';
 import { PlanService } from '../paymentplans/plan.service';
 import { NotificationEventService } from '../notificationevents/notification-event.service';
@@ -135,6 +136,9 @@ export class FeeService {
 
     return this.db.query<any>(
       `SELECT fr.id, fr.receipt_no, fr.amount_minor, fr.mode, fr.reference, fr.received_at, fr.note,
+              -- FB-2026-038 (re-opened) — which of the two heads this receipt paid: the course fee
+              -- (the instalment plan's money) or the exam fee, which no instalment covers.
+              fr.purpose,
               fr.reversal_status, fr.reversal_reason, fr.reversed_at, fr.reversal_requested_at,
               fr.enrolment_id, e.enrolment_no, e.net_fee_minor,
               -- client 5 Nov (2): what was STILL DUE right after THIS receipt (receipts in issue
@@ -339,6 +343,11 @@ export class FeeService {
     if (!opts.allowGateway && (dto?.gateway || dto?.gateway_payment_id)) {
       throw new BadRequestException('Online payment capture (Razorpay) is recorded automatically by the payment webhook — it cannot be entered by hand here. Record a manual online transfer with its UTR reference instead.');
     }
+    // FB-2026-038 (re-opened) — WHICH of the two things this enrolment owes is being paid. Absent
+    // means the course fee, which is what every receipt before migration 146 was.
+    let purpose: ReceiptPurpose;
+    try { purpose = purposeOf(dto?.purpose); }
+    catch (e) { throw new BadRequestException((e as Error).message); }
     const receivedAt = receivedAtOf(dto?.received_at, new Date());
 
     // scope-check the enrolment BEFORE we lock anything. The webhook capture path
@@ -367,9 +376,18 @@ export class FeeService {
     const out = await this.db.tx(async (c) => {
       // THE LOCK. Everything after this is serialised per enrolment.
       const lk = await c.query<any>(
-        `SELECT e.id, e.enrolment_no, e.net_fee_minor, e.branch_id, e.vertical_id, e.lead_id, e.status,
+        `SELECT e.id, e.enrolment_no, e.net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor,
+                e.branch_id, e.vertical_id, e.lead_id, e.status,
                 COALESCE((SELECT sum(fr.amount_minor) FROM fee_receipt fr
-                           WHERE fr.enrolment_id = e.id AND fr.deleted_at IS NULL), 0) AS paid_minor
+                           WHERE fr.enrolment_id = e.id AND fr.deleted_at IS NULL), 0) AS paid_minor,
+                -- FB-2026-038 (re-opened) — the two heads are capped separately, so each one's
+                -- receipts are summed separately, inside the same lock.
+                COALESCE((SELECT sum(fr.amount_minor) FROM fee_receipt fr
+                           WHERE fr.enrolment_id = e.id AND fr.deleted_at IS NULL
+                             AND fr.purpose = 'course_fee'), 0) AS paid_course_minor,
+                COALESCE((SELECT sum(fr.amount_minor) FROM fee_receipt fr
+                           WHERE fr.enrolment_id = e.id AND fr.deleted_at IS NULL
+                             AND fr.purpose = 'exam_fee'), 0) AS paid_exam_minor
            FROM enrolment e WHERE e.id = $1::bigint FOR UPDATE`,
         [enrolmentId],
       );
@@ -378,16 +396,42 @@ export class FeeService {
 
       const paid = Number(e.paid_minor);
       const net = Number(e.net_fee_minor);
-      const balance = net - paid;
+      const exam = Number(e.exam_fee_minor ?? 0);
+      const fees = {
+        net_minor: net,
+        exam_minor: exam,
+        // a row that predates the split (and the unit tests' scripted enrolment) reports one
+        // total: all of it was the course fee, because that is all there was.
+        paid_course_minor: Number(e.paid_course_minor ?? paid),
+        paid_exam_minor: Number(e.paid_exam_minor ?? 0),
+      };
+      const room = roomFor(purpose, fees);
+      const examRoom = Math.max(0, exam - fees.paid_exam_minor);
       // OVER-COLLECTION — refused. Taking more than is owed creates a refund liability
       // and Phase 1 has no refund machinery (Phase 3 does). Better to refuse at the desk.
-      if (amount_minor > balance) {
+      // FB-2026-038 (re-opened): refused PER HEAD — the course fee cannot swallow exam money, and
+      // the exam fee stays collectable after the course fee is settled (it could not be, before).
+      if (amount_minor > room.room_minor) {
+        if (purpose === 'exam_fee') {
+          throw new BadRequestException(
+            room.owed_minor <= 0
+              ? `${e.enrolment_no} has no exam fee, so there is nothing to collect under Exam fee.`
+              : room.room_minor <= 0
+                ? `The exam fee on ${e.enrolment_no} is already paid in full (${formatINR(room.owed_minor)}).`
+                : `That is more than the exam fee outstanding. Exam fee ${formatINR(room.owed_minor)}, already paid ${formatINR(room.paid_minor)}, outstanding ${formatINR(room.room_minor)}. Collect ${formatINR(room.room_minor)} or less.`,
+          );
+        }
         throw new BadRequestException(
-          balance <= 0
-            ? `${e.enrolment_no} is already paid in full (${formatINR(net)}). Nothing is outstanding.`
-            : `That is more than the outstanding balance. Net fee ${formatINR(net)}, already paid ${formatINR(paid)}, outstanding ${formatINR(balance)}. Collect ${formatINR(balance)} or less.`,
+          room.room_minor <= 0
+            ? examRoom > 0
+              ? `The course fee on ${e.enrolment_no} is already paid in full (${formatINR(net)}). What is still outstanding is the exam fee, ${formatINR(examRoom)} — choose 'Exam fee' to collect that.`
+              : `${e.enrolment_no} is already paid in full (${formatINR(net)}). Nothing is outstanding.`
+            : `That is more than the outstanding balance. Net fee ${formatINR(net)}, already paid ${formatINR(room.paid_minor)}, outstanding ${formatINR(room.room_minor)}. Collect ${formatINR(room.room_minor)} or less.`,
         );
       }
+      // the whole enrolment's balance — net + exam - everything received - this payment. The same
+      // arithmetic every screen's Due uses, so the toast cannot disagree with the list behind it.
+      const balance = net + exam - paid;
 
       const receiptNo = await this.numbering.allocate(
         'receipt', { branch_id: Number(e.branch_id), vertical_id: Number(e.vertical_id) }, c,
@@ -395,30 +439,34 @@ export class FeeService {
       const r = await c.query<{ id: string }>(
         `INSERT INTO fee_receipt (org_id, receipt_no, enrolment_id, lead_id, branch_id, vertical_id,
                                   amount_minor, mode, reference, received_at, received_by, note,
-                                  gateway, gateway_order_id, gateway_payment_id)
+                                  gateway, gateway_order_id, gateway_payment_id, purpose)
          VALUES ($1::bigint, $2::varchar, $3::bigint, $4::bigint, $5::bigint, $6::bigint,
                  $7::bigint, $8::varchar, $9, $10::timestamptz, $11::bigint, $12,
-                 $13, $14, $15)
+                 $13, $14, $15, $16::varchar)
          RETURNING id`,
         [orgId, receiptNo, enrolmentId, e.lead_id, e.branch_id, e.vertical_id,
           amount_minor, mode, reference, receivedAt.toISOString(), me.id, dto?.note ?? null,
           opts.allowGateway ? (dto?.gateway ?? null) : null,
           opts.allowGateway ? (dto?.gateway_order_id ?? null) : null,
-          opts.allowGateway ? (dto?.gateway_payment_id ?? null) : null],
+          opts.allowGateway ? (dto?.gateway_payment_id ?? null) : null,
+          purpose],
       );
       await c.query(
         `INSERT INTO lead_activity (lead_id, org_id, branch_id, type, note, actor_id)
          SELECT l.id, l.org_id, l.branch_id, 'note', $2, $3::bigint
            FROM lead l WHERE l.id = $1::bigint`,
-        [e.lead_id, `Fee received ${formatINR(amount_minor)} (${MODE_LABELS[mode]}) — receipt ${receiptNo}`, me.id],
+        [e.lead_id, `${PURPOSE_LABELS[purpose]} received ${formatINR(amount_minor)} (${MODE_LABELS[mode]}) — receipt ${receiptNo}`, me.id],
       );
       // Phase 3: apply this receipt to the enrolment's installment schedule (oldest-due
       // first, or a chosen installment). A no-op when there is no active plan.
-      if (this.plans) {
+      // FB-2026-038 (re-opened) — an EXAM-fee receipt is never applied: the plan splits the COURSE
+      // fee, so crediting it with exam money marked an instalment paid that nobody had paid.
+      if (this.plans && !skipsInstallments(purpose)) {
         await this.plans.applyReceipt(c, Number(r.rows[0].id), enrolmentId, amount_minor, dto?.installment_id ? Number(dto.installment_id) : null);
       }
       return {
         id: Number(r.rows[0].id), receipt_no: receiptNo,
+        purpose,
         lead_id: Number(e.lead_id),
         vertical_id: Number(e.vertical_id),
         enrolment_no: e.enrolment_no,

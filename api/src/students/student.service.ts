@@ -681,7 +681,12 @@ export class StudentService {
               -- two columns sit side by side and add up on screen (and it is the one convention the
               -- whole app uses: live receipts only, a reversed receipt carries deleted_at).
               COALESCE((SELECT sum(fr3.amount_minor) FROM fee_receipt fr3
-                     WHERE fr3.enrolment_id = e.id AND fr3.deleted_at IS NULL), 0)::bigint AS paid_minor
+                     WHERE fr3.enrolment_id = e.id AND fr3.deleted_at IS NULL), 0)::bigint AS paid_minor,
+              -- FB-2026-038 (re-opened) — how much of the exam fee has been collected, so the Exam
+              -- Fee column can say whether that ₹10,000 is still to come.
+              COALESCE((SELECT sum(fr4.amount_minor) FROM fee_receipt fr4
+                     WHERE fr4.enrolment_id = e.id AND fr4.deleted_at IS NULL
+                       AND fr4.purpose = 'exam_fee'), 0)::bigint AS exam_paid_minor
          FROM enrolment e
          LEFT JOIN m_course co ON co.id = e.course_id
          LEFT JOIN batch bt ON bt.id = e.batch_id
@@ -737,6 +742,9 @@ export class StudentService {
       // Management dues list and the Course Enrollment section expose via the column chooser.
       receipts = await this.db.query<any>(
         `SELECT fr.id, fr.receipt_no, fr.amount_minor, fr.mode, fr.reference, fr.received_at,
+                -- FB-2026-038 (re-opened) — 'exam_fee' or 'course_fee': a receipt for the exam fee
+                -- is not part of the instalment plan, and the row says so.
+                fr.purpose,
                 fr.note, fr.enrolment_id, u.name AS received_by_name, e.enrolment_no,
                 br.name AS branch_name, vt.name AS vertical_name, co.name AS course_name,
                 svi.student_vertical_no, e.payment_plan, e.net_fee_minor, e.course_status,
