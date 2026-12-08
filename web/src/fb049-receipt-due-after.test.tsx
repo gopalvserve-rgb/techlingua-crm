@@ -12,7 +12,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, cleanup, fireEvent, act, waitFor, screen } from '@testing-library/react';
-import { StudentDetailModal, RECEIPT_COL_LABELS } from './dyn';
+import { StudentDetailModal, RECEIPT_COL_LABELS, ENROL_COL_LABELS } from './dyn';
 
 vi.mock('./auth', () => ({ useAuth: () => ({ can: () => true, me: { user: { id: 3, name: 'Asha Rao' } } }) }));
 vi.mock('./refdata', async (importOriginal) => {
@@ -76,12 +76,21 @@ describe('FB-2026-049 — the receipt row shows the balance AS AT that receipt, 
     expect(screen.getByTestId('receipt-due-after-45').textContent).toContain('82,000');
   });
 
-  it("today's Due Fee is still there, and is the one figure that is the same on every row", async () => {
+  // FB-2026-049, re-opened 7 Dec: "is any required column now 'due Fee' why we should not remove
+  // this?" — today's balance was the same number on every row of the same course, which is what
+  // made the receipts look wrong to begin with. It is off the receipts list and stays on the two
+  // lists where it is one number per row.
+  it("today's Due Fee is NOT on the receipts list any more — only the locked Due After Payment", async () => {
     await openFees();
     const tbl = tableWith('Due After Payment');
     const heads = [...tbl.querySelectorAll('thead th')].map((h) => h.textContent);
-    expect(heads).toContain('Due Fee');
+    expect(heads).not.toContain('Due Fee');
     expect(heads.filter((h) => h === 'Due After Payment')).toHaveLength(1);
+    expect(RECEIPT_COL_LABELS).not.toContain('Due Fee');
+  });
+
+  it('Due Fee stays on Course Enrollment / Fee Management, where it is one number per course', () => {
+    expect(ENROL_COL_LABELS).toContain('Due Fee');
   });
 
   it('an overpaid receipt reads ₹0 and never a minus (the server sends the raw figure)', async () => {

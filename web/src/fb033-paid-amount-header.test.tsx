@@ -47,6 +47,7 @@ describe('FB-2026-033 — the receipt amount column says Paid Amount', () => {
     expect(RECEIPT_COL_LABELS).toContain('Paid Amount');
     expect(RECEIPT_COL_LABELS).not.toContain('Amount');
     // the other money columns on the same list are untouched, so they stay distinguishable
-    for (const c of ['Total Fee', 'Net Fee', 'Due Fee']) expect(RECEIPT_COL_LABELS).toContain(c);
+    // ('Due Fee' left this list with FB-2026-049 — see fb049-receipt-due-after.test.tsx)
+    for (const c of ['Total Fee', 'Net Fee', 'Due After Payment']) expect(RECEIPT_COL_LABELS).toContain(c);
   });
 });

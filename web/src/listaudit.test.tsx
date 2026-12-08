@@ -180,9 +180,15 @@ describe('list-audit — every registered list screen renders the full treatment
       const m = new RegExp(`const ${set} = \\[([^\\]]*)\\]`).exec(src);
       expect(m, `${set} not found`).toBeTruthy();
       const body = (m as RegExpExecArray)[1];
-      for (const col of ELEVEN) {
+      // FB-2026-049 (client, re-opened 7 Dec) — 'Due Fee' is today's balance for the whole
+      // course, so on a list of RECEIPTS it printed the same figure on every row; he asked for
+      // it off that list, which now carries the locked 'Due After Payment' instead. Course
+      // Enrollment / Fee Management still carry 'Due Fee', one number per course.
+      const want = set === 'RECEIPT_COL_LABELS' ? ELEVEN.filter((c) => c !== 'Due Fee') : ELEVEN;
+      for (const col of want) {
         expect(body.includes(col), `${set} is missing the "${col}" choosable column`).toBe(true);
       }
+      if (set === 'RECEIPT_COL_LABELS') expect(body.includes('Due After Payment')).toBe(true);
     }
   });
 

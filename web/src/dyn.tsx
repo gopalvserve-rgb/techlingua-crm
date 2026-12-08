@@ -6022,9 +6022,15 @@ export const ENROL_COL_LABELS = ['Roll Number', 'Enrolment Number', 'Branch', 'V
 // FB-2026-047 — 'Exam Fee' (the Due includes it, so it has to be on the row or the figures do not
 // add up). FB-2026-018 (b) / FB-2026-049 — 'Due After Payment' is the balance as at THIS receipt:
 // locked, and the same figure the printed receipt and the Fee Collection screen already show.
-// 'Due Fee' keeps its meaning — today's balance for the enrolment — and is deliberately NOT renamed:
-// the Course Enrollment and Fee Management lists call it that too, and the new name says what it is.
-export const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Exam Fee', 'Fee Plan', 'Due Fee', 'Status', 'Paid Amount', 'Due After Payment', 'Mode', 'Received', 'Date', 'Actions'];
+// FB-2026-049 (re-opened 7 Dec: "is any required column now 'due Fee' why we should not remove
+// this?") — 'Due Fee' is GONE from THIS list. On a list of receipts it was the enrolment's balance
+// TODAY, printed identically on every row, which is the very thing that made the receipts look
+// wrong in the first place; beside the locked Due After Payment it only invited the same doubt
+// again. Today's balance is one number per course, and it stays where it is one number per row:
+// the Course Enrollment and Fee Management lists (ENROL_COL_LABELS) and the Fee Management dues
+// list. The standalone Fee Collection screen keeps both, where the column is named 'Current Due'
+// and the list spans many students.
+export const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Branch', 'Vertical', 'Course', 'Level', 'Total Fee', 'Net Fee', 'Exam Fee', 'Fee Plan', 'Status', 'Paid Amount', 'Due After Payment', 'Mode', 'Received', 'Date', 'Actions'];
 
 export function StudentDetailModal({ student, onClose, onChanged, onEdit, initialTab }: { student: any; onClose: () => void; onChanged: () => void; onEdit?: (s: any) => void; initialTab?: string }) {
   const { can } = useAuth();
@@ -6914,7 +6920,9 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                         ? <span data-testid={`receipt-exam-fee-${r.id}`}>{money(r.exam_fee_minor)}</span>
                         : <span className="sub" data-testid={`receipt-exam-fee-${r.id}`}>{'—'}</span>,
                       r.payment_plan ?? '—',
-                      <b style={{ color: Number(r.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }}>{money(r.outstanding_minor ?? 0)}</b>,
+                      // FB-2026-049 (re-opened) — today's 'Due Fee' used to sit here. It was the
+                      // same figure on every receipt of the same course, so it is off this list;
+                      // Course Enrollment and Fee Management carry it once per course.
                       r.course_status ? renderCell(studentStatusCell(r.course_status)) : '—',
                       <b>{money(r.amount_minor)}</b>,
                       // FB-2026-018 (b) / FB-2026-049 — what was STILL DUE as at this receipt. It
