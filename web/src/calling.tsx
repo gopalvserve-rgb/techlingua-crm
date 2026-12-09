@@ -18,6 +18,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { api } from './api';
 import { useAuth } from './auth';
 import { Ic } from './icons';
+import { stageBadgeClass } from './stagecolors';
 import { ContactQuickActions, copyToClipboard } from './contactactions';
 import { Cell, TableCard, TempBadge } from './renderer';
 import { toast, useFetch, useRef_ } from './refdata';
@@ -418,7 +419,8 @@ export default function StartCalling() {
                     <div style={{ fontSize: 17, fontWeight: 700 }}>{lead.full_name}</div>
                     <TempBadge temperature={lead.temperature} score={lead.score} />
                     {lead.priority === 'high' && <span className="bdg b-rose">High priority</span>}
-                    {lead.stage_name && <span className="bdg b-indigo">{lead.stage_name}</span>}
+                    {/* FB-2026-052 — the dialer shows the stage in the same scheme as the list */}
+                    {lead.stage_name && <span className={`bdg ${stageBadgeClass(lead.stage_name)}`}>{lead.stage_name}</span>}
                   </div>
                   <div className="sheet-act" style={{ marginTop: 10 }}>
                     <a className="qa call" href={`tel:${lead.phone}`}><Ic k="calls" />Call {lead.phone}</a>

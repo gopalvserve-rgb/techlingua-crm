@@ -100,6 +100,7 @@ import { QuestionBankScreen, QuestionCategoriesScreen, AssessmentTestsScreen, As
 import { AiIntelligence, DashAiInsights } from './ai';
 import { TrainingVideosScreen, ReleaseNotesScreen } from './supportextras';
 import { FeedbackPage } from './feedback';
+import { stageBadgeClass, statusBadgeClass } from './stagecolors';
 import { FranchisesScreen, RoyaltyPlansScreen, FranchiseDashboardScreen, RoyaltyStatementScreen,
   RoyaltyInvoicesScreen, OutstandingRoyaltiesScreen, AgreementsScreen, FranchiseOnboardingScreen, TerritoryScreen, FranchiseReportsScreen,
   FranchiseTargetsScreen, FranchiseComplianceScreen, FranchisePartnerPortalScreen } from './franchise';
@@ -285,9 +286,11 @@ function leadRow(l: any, openLead?: (id: number, mode?: 'view' | 'edit', tab?: '
         {l.is_existing_student ? <span className="bdg b-green" title={`Returning student${l.existing_student_name ? ' — ' + l.existing_student_name : ''}${l.existing_student_no ? ' (' + l.existing_student_no + ')' : ''}`}>Alumni</span> : null}
       </span>) },
     l.owner_name || 'Unassigned',
-    { b: [l.stage_name || '—', l.stage_type === 'won' ? 'b-green' : l.stage_type === 'lost' ? 'b-rose' : 'b-cyan'] },
+    // FB-2026-052 (client, 7 Dec 2026) — a real colour SCHEME: every working stage used to be
+    // the one colour and every status grey, so a new enquiry looked like a converted admission.
+    { b: [l.stage_name || '—', stageBadgeClass(l.stage_name, l.stage_type)] },
     // dev/84 item 9 — Lead Status (status master value) column, sortable + exported (names).
-    { b: [l.status_name || '—', 'b-gray'] },
+    { b: [l.status_name || '—', statusBadgeClass(l.status_name)] },
     // Calling CRM (dev/139) — Last Call Disposition (m_call_disposition), toggled via the column chooser.
     (l.last_call_disposition_name ? ({ b: [l.last_call_disposition_name, 'b-cyan'] } as Cell) : ('—' as Cell)),
     { node: <span className="mono sub" style={overdue ? { color: 'var(--danger)' } : undefined}>{fmtDT(l.next_follow_up_at)}</span> },
@@ -2053,8 +2056,6 @@ type LeadsViewProps = {
   del: { openDelete: (id: number, name: string) => void };
 };
 
-const stageBadgeClass = (t?: string) => (t === 'won' ? 'b-green' : t === 'lost' ? 'b-rose' : 'b-cyan');
-
 function LeadsPager({ page, pageSize, total, shown, onPage, loading }:
   { page: number; pageSize: number; total: number; shown: number; onPage: (p: number) => void; loading?: boolean }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
@@ -2103,7 +2104,7 @@ function ModernLeads({ rows, total, openLead, canEditLead, canDeleteLead, del }:
                   <TempBadge temperature={l.temperature} score={l.score} />
                   {l.sla_breached ? <span className="bdg b-rose" title="SLA breached">SLA</span> : null}
                   {l.is_flagged && !l.sla_breached ? <span className="bdg b-amber" title={l.flag_reason || 'Flagged'}>!</span> : null}
-                  <span className={`bdg ${stageBadgeClass(l.stage_type)}`} style={{ marginLeft: 'auto' }}>{l.stage_name || '—'}</span>
+                  <span className={`bdg ${stageBadgeClass(l.stage_name, l.stage_type)}`} style={{ marginLeft: 'auto' }}>{l.stage_name || '—'}</span>
                 </div>
                 <div className="r2 mono sub">{l.phone}{l.email ? ` · ${l.email}` : ''}</div>
                 <div className="r3">
@@ -2153,7 +2154,7 @@ function InboxLeads({ rows, openLead, canEditLead, canDeleteLead, del }: LeadsVi
                   <span className="when mono sub" style={overdue ? { color: 'var(--danger)' } : undefined}>{fmtDT(l.next_follow_up_at)}</span>
                 </div>
                 <div className="meta">
-                  <span className={`bdg ${stageBadgeClass(l.stage_type)}`}>{l.stage_name || 'New'}</span>
+                  <span className={`bdg ${stageBadgeClass(l.stage_name, l.stage_type)}`}>{l.stage_name || 'New'}</span>
                   <span className="sub">{l.owner_name || 'Unassigned'}{l.source_name ? ` · ${l.source_name}` : ''}</span>
                 </div>
                 <div className="prev">
@@ -2206,7 +2207,9 @@ function InboxDetail({ lead, openLead, canEditLead, canDeleteLead, del }: { lead
           <KV rows={[
             ['Course', lead.course_name || '—'],
             ['Lead Counsellor', lead.owner_name || 'Unassigned'],
-            ['Stage', lead.stage_name || '—'],
+            // FB-2026-052 — the lead sheet reads in the same colours as the list
+            ['Stage', renderCell({ b: [lead.stage_name || '—', stageBadgeClass(lead.stage_name, lead.stage_type)] })],
+            ['Status', renderCell({ b: [lead.status_name || '—', statusBadgeClass(lead.status_name)] })],
             ['Next follow-up', fmtDT(lead.next_follow_up_at)],
           ]} />
         </div>
@@ -6736,8 +6739,9 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                   ['Path', dash(lead.path)],
                   ['Source', dash(lead.source_name)],
                   ['Campaign', dash(lead.campaign_name)],
-                  ['Stage', dash(lead.stage_name)],
-                  ['Status', dash(lead.status_name)],
+                  // FB-2026-052 — the same stage / status colours as the list
+                  ['Stage', renderCell({ b: [dash(lead.stage_name), stageBadgeClass(lead.stage_name, lead.stage_type)] })],
+                  ['Status', renderCell({ b: [dash(lead.status_name), statusBadgeClass(lead.status_name)] })],
                   ['Course (as lead)', dash(lead.course_name)],
                   ['Lead Counsellor', dash(lead.owner_name)],
                   ['Created', dt(lead.created_at)],
