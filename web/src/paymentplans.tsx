@@ -20,7 +20,7 @@ import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete
 import { CollectModal } from './sprint5';
 import { RowMenu, RowMenuItem } from './rowactions';
 import { AuditHistoryModal, FeeCards, FeeLedgerModal, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
-import { DateRange } from './daterange';
+import { DateRange, navList, navRange } from './daterange';
 import { askConfirm, askText } from './askdialog';
 
 const dt = (v?: unknown) => (v ? new Date(String(v)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -464,7 +464,9 @@ export function FeeDuesScreen() {
   const { scope: gScope } = useScope();
   const [tick, setTick] = useState(0);
   const [q, setQ] = useState('');
-  const [fBucket, setFBucket] = useState<string[]>([]);
+  // FB-2026-031 - the Finance Dashboard's Overdue Fee card opens this list already filtered
+  // to the overdue ageing buckets (go('finance','dues',{bucket:'b_0_30,...'})).
+  const [fBucket, setFBucket] = useState<string[]>(() => navList('bucket'));
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
   const [fCourses, setFCourses] = useState<number[]>([]);
@@ -480,7 +482,7 @@ export function FeeDuesScreen() {
   const [collectFor, setCollectFor] = useState<number | null>(null);   // Collect fee → the collect modal
   const [ledgerFor, setLedgerFor] = useState<any>(null);               // Fee ledger / Reverse payment (4 Sep)
   const [auditFor, setAuditFor] = useState<any>(null);                 // Payment-terms + level history
-  const [range, setRange] = useState<{ from?: string; to?: string }>({});
+  const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
   // FB-2026-025 (client, 27 Nov 2026) - "put the sorting option here too, like the Leads list;
   // it will be the newest-first system". Sorted on the SERVER (the row cap must keep the rows
   // the chosen order puts first), newest enrolment first by default.

@@ -9,7 +9,12 @@
 export interface KpiItem { lab: string; val: string; delta?: string; tone?: 'up' | 'down' | 'flat'; ic?: string;
   /** #13(c) — make a summary tile navigable. When present the tile gets a button role,
    * keyboard activation (Enter/Space), a pointer cursor and `navLabel` as its accessible name. */
-  onClick?: () => void; navLabel?: string }
+  onClick?: () => void; navLabel?: string;
+  /** FB-2026-031 — one plain line under the number saying what it counts (the client's spec
+   *  writes a description under every Finance Dashboard card). */
+  hint?: string;
+  /** FB-2026-031 — a small pill in the tile's top-right ("Primary" on Total Collection). */
+  tag?: string }
 export interface CapItem { t: string; d?: string; p2?: boolean }
 export interface CfgRow { ic?: string; k: string; s?: string; v?: string; toggle?: boolean }
 export interface ListRow { ic?: string; tone?: string; t1: string; t2?: string; rt?: string }

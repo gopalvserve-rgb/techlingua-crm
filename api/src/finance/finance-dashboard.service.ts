@@ -103,9 +103,26 @@ export class FinanceDashboardService {
               count(*) AS receipts
        ${rBase}`, rp);
     // in-range collection (respects the DateRange)
+    //
+    // FB-2026-031 (client, 30 Nov 2026) — the client's Finance Dashboard splits the period's
+    // collection in two, and his own figures add up: Fee Collected + Fresh Collection = Total
+    // Collection ("Total Revenue: combined value of fresh collection and fee collection …
+    // excluding duplicate counting"). FRESH = the money that comes in with a NEW ADMISSION —
+    // the enrolment's FIRST receipt (its admission / down payment). Everything else in the
+    // period is fee received against an enrolment that was already running.
+    //
+    // "First receipt" rather than "enrolment created inside the selected period" on purpose: the
+    // period can be All time, and with an unbounded window EVERY admission falls inside it, so
+    // that definition would silently report Fee Collected as ₹0. The first-receipt rule means
+    // the same thing for a fresh admission and still holds at any period.
+    const FIRST_RECEIPT = `fr.id = (SELECT f2.id FROM fee_receipt f2
+                                     WHERE f2.enrolment_id = fr.enrolment_id AND f2.deleted_at IS NULL
+                                     ORDER BY f2.received_at, f2.id LIMIT 1)`;
     const rangeColl = await this.db.one<any>(
-      `SELECT COALESCE(sum(fr.amount_minor), 0) AS range_minor, count(*) AS range_receipts
-       ${rBase}${rDate}`, rp);
+      `SELECT COALESCE(sum(t.amount_minor), 0) AS range_minor, count(*) AS range_receipts,
+              COALESCE(sum(t.amount_minor) FILTER (WHERE t.is_first), 0) AS fresh_minor,
+              count(*) FILTER (WHERE t.is_first) AS fresh_n
+         FROM (SELECT fr.amount_minor, (${FIRST_RECEIPT}) AS is_first ${rBase}${rDate}) t`, rp);
     const byMode = await this.db.query<any>(
       `SELECT fr.mode, COALESCE(sum(fr.amount_minor), 0) AS total_minor, count(*) AS n
        ${rBase}${rDate} GROUP BY fr.mode ORDER BY 2 DESC`, rp);
@@ -187,7 +204,10 @@ export class FinanceDashboardService {
               COALESCE(sum(gi.igst_minor) FILTER (WHERE gi.status IN ('issued','paid')), 0) AS igst_minor,
               count(*) FILTER (WHERE gi.status = 'issued') AS issued,
               count(*) FILTER (WHERE gi.status = 'paid') AS paid,
-              count(*) FILTER (WHERE gi.status = 'draft') AS draft
+              count(*) FILTER (WHERE gi.status = 'draft') AS draft,
+              -- FB-2026-031 "Total Invoice — total number of fee invoices generated during the
+              -- selected period". A cancelled invoice was un-generated, so it is not counted.
+              count(*) FILTER (WHERE gi.status <> 'cancelled') AS total_n
          FROM gst_invoice gi
         WHERE gi.deleted_at IS NULL AND ${iw}${iDate}`, ip);
 
@@ -206,6 +226,22 @@ export class FinanceDashboardService {
               COALESCE(sum(CASE WHEN TRUE${cDate ? ' AND ' + cDate.replace(/^ AND /, '') : ''} THEN e.net_fee_minor ELSE 0 END), 0) AS net_revenue_range_minor
          FROM enrolment e
         WHERE e.deleted_at IS NULL AND e.status = 'active' AND ${cw}`, cp);
+
+    // ---- FB-2026-031: Total Business Generated ----
+    // "Total value of new admissions and enrolments generated during the selected period, based
+    // on approved admission value." An enrolment waiting for approval is not business yet, and a
+    // cancelled one never was — `status = 'active'` is the approved/confirmed admission.
+    const bp: unknown[] = [];
+    const bw = this.resolver.buildScopeWhere(scope, ENROL_COLS, bp)
+      + this.narrow({ branch: 'e.branch_id', vertical: 'e.vertical_id', counsellor: 'e.counsellor_id',
+                     course: 'e.course_id', batch: 'e.batch_id' }, opts, bp);
+    let bDate = '';
+    if (dr.from) { bp.push(dr.from); bDate += ` AND e.created_at >= $${bp.length}::date`; }
+    if (dr.to) { bp.push(dr.to); bDate += ` AND e.created_at < ($${bp.length}::date + 1)`; }
+    const business = await this.db.one<any>(
+      `SELECT COALESCE(sum(e.net_fee_minor), 0) AS business_minor, count(*) AS n
+         FROM enrolment e
+        WHERE e.deleted_at IS NULL AND e.status = 'active' AND ${bw}${bDate}`, bp);
 
     // ---- crm25aug (#5): instalment KPIs (installment schedule) ----
     const sp: unknown[] = [];
@@ -269,6 +305,21 @@ export class FinanceDashboardService {
         receipts: num(coll?.receipts),
         enrolments_with_dues: num(dues?.with_dues),
         invoices_issued: num(inv?.issued), invoices_paid: num(inv?.paid), invoices_draft: num(inv?.draft),
+        // ---- FB-2026-031: the client's Finance Dashboard cards, all for the SELECTED PERIOD ----
+        // Row 1
+        total_collection_minor: num(rangeColl?.range_minor),
+        fee_collected_minor: num(rangeColl?.range_minor) - num(rangeColl?.fresh_minor),
+        fresh_collection_minor: num(rangeColl?.fresh_minor),
+        fresh_receipts: num(rangeColl?.fresh_n),
+        // Revenue & Business
+        business_generated_minor: num(business?.business_minor),
+        business_enrolments: num(business?.n),
+        // fresh + fee with no double counting — which is exactly the period's collection
+        total_revenue_minor: num(rangeColl?.range_minor),
+        // Outstanding & Receivable reuse total_unpaid_minor / overdue_fee_minor above.
+        // Financial Transactions
+        invoices_in_range: num(inv?.total_n),
+        receipts_in_range: num(rangeColl?.range_receipts),
       },
       by_mode: byMode.map((m) => ({ mode: m.mode, total_minor: num(m.total_minor), n: num(m.n) })),
       by_branch: byBranch.map((r) => ({ label: r.label, total_minor: num(r.total_minor) })),

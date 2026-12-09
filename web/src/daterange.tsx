@@ -213,3 +213,27 @@ export const istDay = (v: unknown): string => {
   if (!s) return '';
   return s.length > 10 ? new Date(new Date(s).getTime() + 330 * 60000).toISOString().slice(0, 10) : s;
 };
+
+/**
+ * THE RANGE A KPI CARD HANDED US — FB-2026-031 (client: "all card must be clickable to navigate
+ * and filter their respective data"). A navigable tile opens its list through
+ * `go(module, screen, { from, to })`, which puts the window in the URL query; the list screen
+ * seeds its own DateRange from here so it opens showing EXACTLY the rows behind the number that
+ * was clicked. No query (the screen was opened from the menu) → `{}`, the old default.
+ *
+ * Read straight from window.location.search, like the Leads list does, so a screen still renders
+ * bare in a unit test with no Router.
+ */
+export function navRange(search?: string): DateRangeValue {
+  const p = new URLSearchParams(search ?? (typeof window === 'undefined' ? '' : window.location.search));
+  const from = p.get('from') || undefined;
+  const to = p.get('to') || undefined;
+  return from || to ? { from, to } : {};
+}
+
+/** A list of values a KPI card handed a list screen (e.g. `bucket=b_0_30,b_31_60`), or []. */
+export function navList(key: string, search?: string): string[] {
+  const p = new URLSearchParams(search ?? (typeof window === 'undefined' ? '' : window.location.search));
+  const raw = p.get(key);
+  return raw ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [];
+}

@@ -17,7 +17,7 @@ import { useFetch, useRef_ } from './refdata';
 import { useAuth } from './auth';
 import { useScope } from './scope';
 import { FilterMulti } from './dyn';
-import { DateRange, DateRangeValue } from './daterange';
+import { DateRange, DateRangeValue, navRange } from './daterange';
 import { fmtINR } from './money';
 import { ListActions, downloadObjectsCsv } from './listtools';
 
@@ -46,7 +46,8 @@ export function RevenueScreen() {
   const [tick, setTick] = useState(0);
   const [view, setView] = useState<'collection' | 'accrual'>('collection');
   const [groupBy, setGroupBy] = useState('vertical');
-  const [range, setRange] = useState<DateRangeValue>({});
+  // FB-2026-031 - opened from a Finance Dashboard card, this list starts on that card's period.
+  const [range, setRange] = useState<DateRangeValue>(navRange);
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
   const after = () => setTick((t) => t + 1);
@@ -107,7 +108,8 @@ export function CollectionReportsScreen() {
   const { scope: gScope } = useScope();
   const [tick, setTick] = useState(0);
   const [dimension, setDimension] = useState('day');
-  const [range, setRange] = useState<DateRangeValue>({});
+  // FB-2026-031 - opened from a Finance Dashboard card, this list starts on that card's period.
+  const [range, setRange] = useState<DateRangeValue>(navRange);
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
   const after = () => setTick((t) => t + 1);

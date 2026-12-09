@@ -1614,3 +1614,26 @@ a.fb-thumb:hover{border-color:var(--primary)}
  *     from its words and can never be shattered.
  * ==========================================================================*/
 .card:has(>.tbl-scroll) .tbl td{max-width:none;overflow-wrap:break-word}
+
+/* ============================================================================
+ * FINANCE DASHBOARD, THE CLIENT'S OWN LAYOUT — FB-2026-031 (30 Nov 2026, chased
+ * 8 Dec: "do it on priority to test finance module its long time to wait").
+ *
+ * He sent two images and a red note: the four most important figures in the first
+ * row, then three named groups (Revenue & Business, Outstanding & Receivables,
+ * Financial Transactions), a description under every number, an "All Branches"
+ * chip and the period in the header — and "all card must be clickable to filter
+ * their respective data". The tiles themselves are the existing `.kpi` tiles with
+ * the existing `.kpi-nav` click treatment; only the group heading, the per-card
+ * description line and the "Primary" pill are new.
+ * ==========================================================================*/
+.fin-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin:0 0 12px}
+.fin-head .fin-title{font-family:var(--font-display);font-size:17px;font-weight:700;letter-spacing:-.01em}
+.fin-head .fin-when{font-size:11.5px;color:var(--text-muted);margin-top:2px}
+.fin-sec{display:flex;align-items:center;gap:8px;margin:4px 0 10px;font-size:12.5px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.06em}
+.fin-sec::after{content:"";flex:1;height:1px;background:var(--border)}
+.kpi .kpi-hint{font-size:10.5px;line-height:1.35;color:var(--text-muted);margin-top:6px}
+.kpi .kpi-tag{position:absolute;top:12px;right:13px;font-size:9.5px;font-weight:700;letter-spacing:.04em;
+  padding:2px 7px;border-radius:999px;background:var(--surface-3);color:var(--text-muted)}
+/* a navigable tile already draws a chevron at top-right — move the pill clear of it */
+.kpi-nav .kpi-tag{right:28px}

@@ -170,8 +170,10 @@ export function Kpis({ items, cols = 4 }: { items: KpiItem[]; cols?: number }) {
             },
           } : {})}>
           <div className={`ic ${icTone(k.ic)}`}><Ic k={k.ic || 'bolt'} /></div>
+          {k.tag ? <span className="kpi-tag">{k.tag}</span> : null}
           <div className="lab">{k.lab}</div>
           <div className="val">{k.val}</div>
+          {k.hint ? <div className="kpi-hint">{k.hint}</div> : null}
           {k.delta ? (
             <div className={`delta ${k.tone || 'flat'}`}>
               {k.tone === 'up' && <Ic k="up" w={2.4} />}

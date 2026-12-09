@@ -26,7 +26,7 @@ import {
   DiscountType, LineDraft, computeTotals, fmtINR, minorToInput, parseRupees,
 } from './money';
 import { CONVERSION_LABEL_COUNSELLOR } from './metrics';
-import { DateRange, fmtDateTimeIST, presetRange, istDay } from './daterange';
+import { DateRange, fmtDateTimeIST, presetRange, istDay, navRange } from './daterange';
 import { RowMenu, RowMenuItem } from './rowactions';
 import { EnrolLevelPicker, FeeConfigFields, FilterMulti, LevelSelection, ScreenCtx, feePlanBody, useFeeConfig } from './dyn';
 import { EnrolmentActions, FeeCards, PAYMENT_STATUSES, ReversePaymentModal, enrolmentCells, enrolmentColumns } from './enrolmentfees';
@@ -1939,7 +1939,8 @@ export function FeeCollection() {
   const ref = useRef_();
   const { scope: gScope } = useScope();
   // SHARED date range on the receipt date (received_at). Default All time.
-  const [range, setRange] = useState<{ from?: string; to?: string }>({});
+  // FB-2026-031 - opened from a Finance Dashboard card, this list starts on that card's period.
+  const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
   // Global top-bar scope (Branch › Vertical) seeds these; the in-panel filters narrow further.
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);

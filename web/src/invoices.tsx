@@ -9,15 +9,15 @@
  * FULL list treatment on the invoices list: multi-select FilterMulti filters, Export
  * (values not ids), column chooser (TableCard fill+title), Refresh, and bulk-delete.
  */
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { api, getToken } from './api';
 import { useAuth } from './auth';
 import { Ic } from './icons';
 import { Cell, Kpis, HBars, TableCard } from './renderer';
 import { toast, useFetch, useRef_, selectableUsers } from './refdata';
-import { DateRange } from './daterange';
+import { DateRange, DR_PRESETS, fmtDMYIST, matchPreset, navRange, presetRange } from './daterange';
 import { useScope } from './scope';
-import { FilterMulti, EnumMulti } from './dyn';
+import { FilterMulti, EnumMulti, ScreenCtx } from './dyn';
 import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { askConfirm, askText } from './askdialog';
@@ -61,7 +61,8 @@ export function InvoicesScreen() {
   const [fSupply, setFSupply] = useState<string[]>([]);
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
-  const [range, setRange] = useState<{ from?: string; to?: string }>({});
+  // FB-2026-031 — opened from a Finance Dashboard card, this list starts on that card's period.
+  const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
   const [create, setCreate] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
   const after = () => setTick((t) => t + 1);
@@ -397,10 +398,25 @@ export function InvoiceDetailModal({ id, onClose, onChanged }: { id: number; onC
 /*  FINANCE DASHBOARD                                                    */
 /* ==================================================================== */
 
+/** The ageing buckets that mean "past its due date" — everything except `not_due`
+ *  (api dues.service.ts BUCKETS). The Overdue Fee card opens Fee Management on these. */
+export const OVERDUE_BUCKETS = 'b_0_30,b_31_60,b_61_90,b_90_plus';
+
 export function FinanceDashboard() {
   const { scope: gScope } = useScope();
   const ref = useRef_();
-  const [range, setRange] = useState<{ from?: string; to?: string }>({});
+  // FB-2026-031 — every card opens its own list. `go` comes from the Shell through the screen
+  // context; the component still renders bare in a unit test (no provider), so it is optional.
+  const screen = useContext(ScreenCtx);
+  const go = screen?.go ?? (() => {});
+  // FB-2026-031 — the dashboard is "Financial overview · Selected period", so it OPENS on a
+  // period (this month) instead of all time: the period cards (collection, fresh, business,
+  // invoices, receipts, GST, refunds) are only meaningful against one. A card that navigated
+  // here with a window in the URL wins, and "All time" is still one click away.
+  const [range, setRange] = useState<{ from?: string; to?: string }>(() => {
+    const nav = navRange();
+    return nav.from || nav.to ? nav : presetRange('month');
+  });
   // Multi-select finance filters (client crm25aug). Branch/Vertical seed from the global scope so
   // the dashboard opens honouring the top-bar scope; all selections rebuild the querystring below.
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
@@ -431,6 +447,17 @@ export function FinanceDashboard() {
   const dues = useFetch<any>(`/fee-dues/summary?${(function(){const p=new URLSearchParams();if(fBranches.length)p.set('branch_ids',fBranches.join(','));if(fVerticals.length)p.set('vertical_ids',fVerticals.join(','));return p.toString();})()}`, [rangeKey]);
   const du = dues.data;
 
+  // FB-2026-031 — the window every card carries into the list it opens, the header's period
+  // caption, and the "All Branches" chip from his image.
+  const win = { from: range.from, to: range.to };
+  const preset = matchPreset(range);
+  const periodLabel = preset === 'custom'
+    ? `${range.from ? fmtDMYIST(range.from) : 'the beginning'} → ${range.to ? fmtDMYIST(range.to) : 'today'}`
+    : (DR_PRESETS.find((p) => p.key === preset)?.label ?? 'All time');
+  const branchNames = (ref.branches ?? []).filter((b: any) => fBranches.includes(Number(b.id))).map((b: any) => b.name);
+  const branchChip = !branchNames.length ? 'All Branches'
+    : branchNames.length <= 2 ? branchNames.join(' · ') : `${branchNames.length} branches`;
+
   const MODE_LABELS: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', online: 'Online' };
   const modeTotal = (data?.by_mode ?? []).reduce((a: number, m: any) => a + m.total_minor, 0);
   const hbar = (rowsIn: any[], color: string) => {
@@ -450,19 +477,66 @@ export function FinanceDashboard() {
         <EnumMulti label="Payment Mode" icon="rupee" value={fModes} options={asOpts([['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['netbanking', 'Net banking'], ['cheque', 'Cheque'], ['online', 'Online']]) as any} onChange={setFModes} />
         <DateRange value={range} onChange={setRange} idPrefix="fin-dr" />
       </div>
+      {/* FB-2026-031 — the client's own card order and grouping, with the period and the
+          branch chip in the header, a description under every number, and every card opening
+          the list behind it ("all card must be clickable to filter their respective data"). */}
+      <div className="fin-head">
+        <div>
+          <div className="fin-title">Finance Dashboard</div>
+          <div className="fin-when">Financial overview · {periodLabel}</div>
+        </div>
+        <span className="bdg b-indigo" data-testid="fin-branch-chip">{branchChip}</span>
+      </div>
       <Kpis cols={4} items={[
-        { lab: "Today's Collection", val: k ? fmtINR(k.collected_today_minor) : '—', ic: 'rupee' },
-        { lab: 'Overdue Fee Collected', val: k ? fmtINR(k.overdue_fee_collected_minor) : '—', ic: 'rupee' },
-        { lab: 'Total Collected Fee', val: k ? fmtINR(k.total_collected_minor) : '—', ic: 'rupee' },
-        { lab: 'Collection Rate', val: k ? pct(k.collection_rate_pct) : '—', ic: 'check' },
-        { lab: 'Total Invoiced', val: k ? fmtINR(k.total_invoiced_minor) : '—', ic: 'rupee' },
-        { lab: 'Net Revenue', val: k ? fmtINR(k.net_revenue_minor) : '—', ic: 'rupee' },
-        { lab: 'Total Unpaid Fee', val: k ? fmtINR(k.total_unpaid_minor) : '—', ic: 'clock' },
-        { lab: 'Current Month Instalment Fee', val: k ? fmtINR(k.current_month_installment_minor) : '—', ic: 'rupee' },
-        { lab: 'Overdue Fee', val: k ? fmtINR(k.overdue_fee_minor) : '—', ic: 'clock' },
-        { lab: 'GST Collected', val: k ? fmtINR(k.gst_collected_minor) : '—', ic: 'rupee' },
-        { lab: 'Refunds', val: k ? fmtINR(k.refunds_minor) : '—', ic: 'rupee' },
-        { lab: 'Receipts', val: String(k?.receipts ?? 0), ic: 'doc' },
+        { lab: 'Total Collection', val: k ? fmtINR(k.total_collection_minor) : '—', ic: 'rupee', tag: 'Primary',
+          hint: 'Total amount received from all payment transactions during the selected period.',
+          onClick: () => go('finance', 'reports', win), navLabel: 'Total Collection. Open the Collection Report for this period' },
+        { lab: 'Total Fee Collected', val: k ? fmtINR(k.fee_collected_minor) : '—', ic: 'doc',
+          hint: 'Fee received against the invoices and instalments of students already enrolled.',
+          onClick: () => go('finance', 'collection', win), navLabel: 'Total Fee Collected. Open Fee Collection for this period' },
+        { lab: 'Fresh Collection', val: k ? fmtINR(k.fresh_collection_minor) : '—', ic: 'rupee',
+          hint: 'New business collection received from fresh admissions and new enrolments (their first payment).',
+          onClick: () => go('perf', 'closure', win), navLabel: 'Fresh Collection. Open the admissions behind it' },
+        { lab: 'Collection Rate', val: k ? pct(k.collection_rate_pct) : '—', ic: 'check',
+          hint: 'Percentage of total fee demand collected against the amount due.',
+          onClick: () => go('finance', 'dues'), navLabel: 'Collection Rate. Open Fee Management' },
+      ]} />
+
+      <div className="fin-sec">Revenue &amp; Business</div>
+      <Kpis cols={2} items={[
+        { lab: 'Total Business Generated', val: k ? fmtINR(k.business_generated_minor) : '—', ic: 'target',
+          hint: 'Value of the new admissions and enrolments approved during the selected period.',
+          onClick: () => go('perf', 'closure', win), navLabel: 'Total Business Generated. Open the enrolments behind it' },
+        { lab: 'Total Revenue', val: k ? fmtINR(k.total_revenue_minor) : '—', ic: 'rupee',
+          hint: 'Fresh collection and fee collection together, counted once — the money actually received.',
+          onClick: () => go('finance', 'revenue', win), navLabel: 'Total Revenue. Open the Revenue report' },
+      ]} />
+
+      <div className="fin-sec">Outstanding &amp; Receivables</div>
+      <Kpis cols={2} items={[
+        { lab: 'Total Fee to be Collected', val: k ? fmtINR(k.total_unpaid_minor) : '—', ic: 'clock',
+          hint: 'Outstanding fee still pending collection on every active enrolment.',
+          onClick: () => go('finance', 'dues'), navLabel: 'Total Fee to be Collected. Open Fee Management' },
+        { lab: 'Overdue Fee', val: k ? fmtINR(k.overdue_fee_minor) : '—', ic: 'clock',
+          hint: 'Unpaid fee that has already crossed its scheduled due date.',
+          onClick: () => go('finance', 'dues', { bucket: OVERDUE_BUCKETS }),
+          navLabel: 'Overdue Fee. Open Fee Management filtered to the overdue buckets' },
+      ]} />
+
+      <div className="fin-sec">Financial Transactions</div>
+      <Kpis cols={4} items={[
+        { lab: 'Total Invoice', val: String(k?.invoices_in_range ?? 0), ic: 'doc',
+          hint: 'Fee invoices generated during the selected period.',
+          onClick: () => go('finance', 'invoices', win), navLabel: 'Total Invoice. Open Fee Invoices for this period' },
+        { lab: 'Total Receipts', val: String(k?.receipts_in_range ?? 0), ic: 'doc',
+          hint: 'Payment receipts generated against the payments received.',
+          onClick: () => go('finance', 'collection', win), navLabel: 'Total Receipts. Open Fee Collection for this period' },
+        { lab: 'GST Collected', val: k ? fmtINR(k.gst_collected_minor) : '—', ic: 'rupee',
+          hint: 'GST collected through taxable invoices during the selected period.',
+          onClick: () => go('finance', 'invoices', win), navLabel: 'GST Collected. Open Fee Invoices for this period' },
+        { lab: 'Total Refund', val: k ? fmtINR(k.refunds_in_range_minor) : '—', ic: 'rupee',
+          hint: 'Refunded to students against approved refunds during the selected period.',
+          onClick: () => go('finance', 'refunds', win), navLabel: 'Total Refund. Open Refunds for this period' },
       ]} />
       <div className="split2">
         <HBars title="Collection by vertical" rows={hbar(data?.by_vertical ?? [], 'var(--indigo)')} empty="No collections in range" />

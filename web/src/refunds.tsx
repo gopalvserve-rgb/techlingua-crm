@@ -14,7 +14,7 @@ import { Cell, Kpis, TableCard } from './renderer';
 import { toast, useFetch, useRef_ } from './refdata';
 import { useScope } from './scope';
 import { FilterMulti } from './dyn';
-import { DateRange, DateRangeValue } from './daterange';
+import { DateRange, DateRangeValue, navRange } from './daterange';
 import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { askConfirm, askText } from './askdialog';
@@ -56,7 +56,8 @@ export function RefundsScreen() {
   const [fStatus, setFStatus] = useState<string[]>([]);
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
-  const [range, setRange] = useState<DateRangeValue>({});
+  // FB-2026-031 - opened from a Finance Dashboard card, this list starts on that card's period.
+  const [range, setRange] = useState<DateRangeValue>(navRange);
   const [create, setCreate] = useState(false);
   const [policy, setPolicy] = useState(false);
   const after = () => setTick((t) => t + 1);
