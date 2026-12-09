@@ -23,12 +23,99 @@ import { fmtDateTimeIST } from './daterange';
 import { ColorIn, DnDList, ImageIn, Row, Toggle } from './invoicebuilder';
 import { TemplateEditModal } from './dyn';
 
+/**
+ * THE LOGO BOX — FB-2026-034(a) (client, 1 Dec 2026): "the logo is getting spoiled … make this
+ * a box type so that we can move it forward … adjust the logo properly".
+ *
+ * A scale drawing of the header band with the logo in a box you DRAG to where you want it, and
+ * two numbers for how big the box may be. The logo keeps its own shape inside that box — it is
+ * fitted, never stretched into a square the way the old fixed 50x50 placement did. The live PDF
+ * preview beside it re-renders as you let go, so what the receipt will look like is one glance
+ * away.
+ */
+export function LogoBox({ cfg, disabled, onChange }: {
+  cfg: { logo: string; logo_x: number; logo_y: number; logo_w: number; logo_h: number; header_bg: string };
+  disabled?: boolean;
+  onChange: (patch: { logo_x?: number; logo_y?: number; logo_w?: number; logo_h?: number }) => void;
+}) {
+  const PW = 595;                              // A4 width in points - the band is always this wide
+  const VIEW = 330;                            // how wide we draw it
+  const k = VIEW / PW;                         // points -> screen px
+  const band = Math.max(74, cfg.logo_y + cfg.logo_h + 12);
+  const wrap = useRef<HTMLDivElement>(null);
+  const drag = useRef<{ dx: number; dy: number } | null>(null);
+
+  const clamp = (x: number, y: number) => ({
+    logo_x: Math.round(Math.min(PW - cfg.logo_w, Math.max(0, x))),
+    logo_y: Math.round(Math.min(200, Math.max(0, y))),
+  });
+  const move = (e: { clientX: number; clientY: number }) => {
+    const r = wrap.current?.getBoundingClientRect(); const d = drag.current;
+    if (!r || !d) return;
+    onChange(clamp((e.clientX - r.left) / k - d.dx, (e.clientY - r.top) / k - d.dy));
+  };
+  const stop = () => {
+    drag.current = null;
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', stop);
+  };
+  const start = (e: React.PointerEvent) => {
+    if (disabled) return;
+    const r = wrap.current?.getBoundingClientRect(); if (!r) return;
+    drag.current = { dx: (e.clientX - r.left) / k - cfg.logo_x, dy: (e.clientY - r.top) / k - cfg.logo_y };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+  };
+  /** arrow keys nudge the box, so it is reachable without a mouse */
+  const key = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 10 : 2;
+    const d: Record<string, [number, number]> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const m = d[e.key]; if (!m || disabled) return;
+    e.preventDefault(); onChange(clamp(cfg.logo_x + m[0], cfg.logo_y + m[1]));
+  };
+
+  return (
+    <Row label="Logo position" hint="Drag the logo to where you want it on the header; arrow keys nudge it.">
+      <div>
+        <div ref={wrap} data-testid="db-logo-band"
+          style={{ position: 'relative', width: VIEW, height: band * k, background: cfg.header_bg,
+            border: '1px solid var(--line)', borderRadius: 4, overflow: 'hidden', touchAction: 'none' }}>
+          <div role="button" tabIndex={disabled ? -1 : 0} aria-label="Logo box - drag to move"
+            data-testid="db-logo-box" onPointerDown={start} onKeyDown={key}
+            style={{ position: 'absolute', left: cfg.logo_x * k, top: cfg.logo_y * k,
+              width: cfg.logo_w * k, height: cfg.logo_h * k, cursor: disabled ? 'default' : 'move',
+              border: '1px dashed rgba(255,255,255,.75)', borderRadius: 3,
+              display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
+            {cfg.logo
+              ? <img src={cfg.logo} alt="" draggable={false} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', pointerEvents: 'none' }} />
+              : <span style={{ fontSize: 9, color: 'rgba(255,255,255,.8)' }}>logo</span>}
+          </div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+          <label style={{ fontSize: 12 }}>Width
+            <input className="ainp" type="number" min={12} max={300} style={{ width: 74, marginLeft: 5 }} value={cfg.logo_w} disabled={disabled}
+              data-testid="db-logo-w" onChange={(e) => onChange({ logo_w: Math.min(300, Math.max(12, Number(e.target.value) || 12)) })} />
+          </label>
+          <label style={{ fontSize: 12 }}>Height
+            <input className="ainp" type="number" min={12} max={200} style={{ width: 74, marginLeft: 5 }} value={cfg.logo_h} disabled={disabled}
+              data-testid="db-logo-h" onChange={(e) => onChange({ logo_h: Math.min(200, Math.max(12, Number(e.target.value) || 12)) })} />
+          </label>
+          <button className="btn sm" type="button" disabled={disabled} data-testid="db-logo-reset"
+            onClick={() => onChange({ logo_x: 36, logo_y: 12, logo_w: 50, logo_h: 50 })}><Ic k="refresh" />Reset</button>
+        </div>
+      </div>
+    </Row>
+  );
+}
+
 type Field = { key: string; label: string; visible: boolean };
 interface DocCfg {
   v: 1;
   page: { size: 'A4' | 'Letter' | 'CARD'; orientation: 'portrait' | 'landscape'; margin: number };
   branding: { institute_name: string; tagline: string; title: string; show_logo: boolean; logo: string; address: string; phone: string; email: string;
-    website: string; header_bg: string; header_text: string; accent: string; title_align: 'left' | 'center' | 'right' };
+    website: string; header_bg: string; header_text: string; accent: string; title_align: 'left' | 'center' | 'right';
+    /** FB-2026-034(a) - the logo's own box on the header band, in PDF points. */
+    logo_x: number; logo_y: number; logo_w: number; logo_h: number };
   groups: Array<{ key: string; title: string; visible: boolean; fields: Field[] }>;
   tables: Array<{ key: string; title: string; visible: boolean; columns: Field[] }>;
   body: string;
@@ -337,6 +424,7 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
                 <Row label="Tagline"><input className="ainp" value={cfg.branding.tagline} disabled={ro} onChange={(e) => setB({ tagline: e.target.value })} /></Row>
                 <Toggle on={cfg.branding.show_logo} disabled={ro} onChange={(v) => setB({ show_logo: v })} label="Show logo (blank = the vertical's logo)" />
                 <ImageIn label="Logo" value={cfg.branding.logo} disabled={ro} onChange={(v) => setB({ logo: v })} testid="db-logo" />
+                <LogoBox cfg={cfg.branding} disabled={ro} onChange={(patch) => setB(patch)} />
                 <Row label="Address" hint="Blank = the vertical's billing address"><input className="ainp" value={cfg.branding.address} disabled={ro} onChange={(e) => setB({ address: e.target.value })} /></Row>
                 <div className="form-grid">
                   <Row label="Phone"><input className="ainp" value={cfg.branding.phone} disabled={ro} onChange={(e) => setB({ phone: e.target.value })} /></Row>

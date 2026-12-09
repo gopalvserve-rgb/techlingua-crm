@@ -183,10 +183,17 @@ const oneOf = <T extends string>(v: unknown, opts: readonly T[], dflt: T): T => 
 const num = (v: unknown, min: number, max: number, dflt: number): number => {
   const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt;
 };
-/** A JPEG data URL (the builder converts PNG/SVG to JPEG in the browser), at most ~600 KB. */
+/**
+ * A JPEG or PNG data URL, at most ~600 KB. PNG joins JPEG for FB-2026-034(a): a logo with
+ * transparency was silently stored as an empty string here, so the upload looked like it had
+ * worked and the document kept printing the old logo.
+ */
 export const MAX_IMAGE_CHARS = 820_000;
-const image = (v: unknown): string =>
-  (typeof v === 'string' && v.startsWith('data:image/jpeg;base64,') && v.length <= MAX_IMAGE_CHARS && /^[A-Za-z0-9+/=]+$/.test(v.slice(23)) ? v : '');
+const image = (v: unknown): string => {
+  if (typeof v !== 'string' || v.length > MAX_IMAGE_CHARS) return '';
+  const m = /^data:image\/(jpeg|png);base64,/.exec(v);
+  return m && /^[A-Za-z0-9+/=]+$/.test(v.slice(m[0].length)) ? v : '';
+};
 
 /** Rebuild an ordered list from the catalogue: keep the saved order / labels / visibility for
  *  known keys, append any catalogue entry the saved list lacks, drop unknown keys. */

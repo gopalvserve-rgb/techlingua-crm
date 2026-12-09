@@ -25,6 +25,8 @@
  * =============================================================================
  */
 
+import { deflateSync, inflateSync } from 'node:zlib';
+
 export interface Rgb { r: number; g: number; b: number }
 export const rgb = (hex: string): Rgb => {
   const h = hex.replace('#', '');
@@ -65,6 +67,129 @@ export function parseJpeg(buf: Buffer): JpegInfo | null {
     o += len;
   }
   return null;
+}
+
+/**
+ * PNG — FB-2026-034(a) (client, 1 Dec 2026): "the logo is getting spoiled … a transparent logo
+ * does not come through". His institute logo is a transparent PNG; this writer could embed JPEG
+ * only (/DCTDecode, the bytes verbatim), so a PNG was dropped without a word and the vertical's
+ * old logo was printed instead.
+ *
+ * A PNG cannot be embedded verbatim — its IDAT holds FILTERED scanlines, which PDF has no
+ * decoder for. So we inflate it, undo the per-row filter, and hand PDF back two plain rasters:
+ * the colour samples (/DeviceRGB or /DeviceGray, re-deflated as /FlateDecode) and, when the
+ * image has transparency, the alpha channel as an 8-bit /DeviceGray /SMask. That is what makes
+ * a transparent logo sit on the coloured header band instead of inside a white rectangle.
+ *
+ * Supported: 8-bit PNG, colour types 0/2/3/4/6 (grey, RGB, palette, grey+alpha, RGBA), palette
+ * transparency (tRNS), non-interlaced — which is every logo a design tool exports. An interlaced
+ * (Adam7) or 16-bit PNG returns null and the caller falls back exactly as before.
+ */
+export interface RasterImage {
+  /** colour samples, row-major, 1 byte per component */
+  data: Buffer;
+  width: number; height: number;
+  /** 1 component per pixel (/DeviceGray) instead of 3 (/DeviceRGB) */
+  gray: boolean;
+  /** 8-bit alpha, one byte per pixel, when the PNG carries transparency */
+  alpha?: Buffer;
+}
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** Undo one scanline's PNG filter in place. `bpp` is bytes per pixel (the filter's "a" offset). */
+function unfilter(type: number, row: Buffer, prev: Buffer | null, bpp: number): void {
+  const at = (buf: Buffer | null, i: number) => (buf && i >= 0 && i < buf.length ? buf[i] : 0);
+  for (let i = 0; i < row.length; i++) {
+    const a = at(row, i - bpp);
+    const b = at(prev, i);
+    const c = at(prev, i - bpp);
+    switch (type) {
+      case 0: break;                                                  // None
+      case 1: row[i] = (row[i] + a) & 0xff; break;                    // Sub
+      case 2: row[i] = (row[i] + b) & 0xff; break;                    // Up
+      case 3: row[i] = (row[i] + ((a + b) >> 1)) & 0xff; break;       // Average
+      case 4: {                                                       // Paeth
+        const p = a + b - c;
+        const pa = Math.abs(p - a); const pb = Math.abs(p - b); const pc = Math.abs(p - c);
+        row[i] = (row[i] + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+        break;
+      }
+      default: break;                                                 // unknown — leave as read
+    }
+  }
+}
+
+export function parsePng(buf: Buffer): RasterImage | null {
+  if (!buf || buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) return null;
+  let width = 0; let height = 0; let depth = 0; let colorType = -1; let interlace = 0;
+  let palette: Buffer | null = null; let trns: Buffer | null = null;
+  const idat: Buffer[] = [];
+  let o = 8;
+  while (o + 8 <= buf.length) {
+    const len = buf.readUInt32BE(o);
+    const type = buf.toString('latin1', o + 4, o + 8);
+    const body = buf.subarray(o + 8, o + 8 + len);
+    if (o + 12 + len > buf.length) break;
+    if (type === 'IHDR') {
+      width = body.readUInt32BE(0); height = body.readUInt32BE(4);
+      depth = body[8]; colorType = body[9]; interlace = body[12];
+    } else if (type === 'PLTE') palette = Buffer.from(body);
+    else if (type === 'tRNS') trns = Buffer.from(body);
+    else if (type === 'IDAT') idat.push(Buffer.from(body));
+    else if (type === 'IEND') break;
+    o += 12 + len;                                                    // len + type + data + CRC
+  }
+  if (!width || !height || depth !== 8 || interlace !== 0 || !idat.length) return null;
+  const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 3: 1, 4: 2, 6: 4 };
+  const ch = CHANNELS[colorType];
+  if (!ch) return null;
+  if (colorType === 3 && !palette) return null;
+
+  let raw: Buffer;
+  try { raw = inflateSync(Buffer.concat(idat)); } catch { return null; }
+  const stride = width * ch;
+  if (raw.length < (stride + 1) * height) return null;
+
+  const px = Buffer.alloc(stride * height);
+  let prev: Buffer | null = null;
+  for (let y = 0; y < height; y++) {
+    const ft = raw[y * (stride + 1)];
+    const row = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+    unfilter(ft, row, prev, ch);
+    row.copy(px, y * stride);
+    prev = row;
+  }
+
+  const n = width * height;
+  const hasAlpha = colorType === 4 || colorType === 6 || (colorType === 3 && !!trns);
+  const gray = colorType === 0 || colorType === 4;
+  const comps = gray ? 1 : 3;
+  const data = Buffer.alloc(n * comps);
+  const alpha = hasAlpha ? Buffer.alloc(n) : undefined;
+  for (let i = 0; i < n; i++) {
+    if (colorType === 3) {
+      const idx = px[i];
+      data[i * 3] = palette![idx * 3]; data[i * 3 + 1] = palette![idx * 3 + 1]; data[i * 3 + 2] = palette![idx * 3 + 2];
+      if (alpha) alpha[i] = idx < trns!.length ? trns![idx] : 0xff;
+    } else if (gray) {
+      data[i] = px[i * ch];
+      if (alpha) alpha[i] = px[i * ch + 1];
+    } else {
+      data[i * 3] = px[i * ch]; data[i * 3 + 1] = px[i * ch + 1]; data[i * 3 + 2] = px[i * ch + 2];
+      if (alpha) alpha[i] = px[i * ch + 3];
+    }
+  }
+  return { data, width, height, gray, alpha };
+}
+
+/** One image placed on a page: JPEG bytes verbatim, or raw samples from a decoded PNG. */
+export interface PlacedImage {
+  name: string; data: Buffer; w: number; h: number; gray: boolean;
+  /** true → /DCTDecode with the bytes as they came; false → raw samples, deflated */
+  jpeg: boolean;
+  /** 8-bit alpha, written as an /SMask image */
+  alpha?: Buffer;
 }
 
 export type FontName = 'Helvetica' | 'Helvetica-Bold' | 'Helvetica-Oblique';
@@ -178,7 +303,7 @@ export class PdfPage {
   static readonly LANDSCAPE_HEIGHT = 595.28;
 
   private ops: string[] = [];
-  private imgs: Array<{ name: string; data: Buffer; w: number; h: number; gray: boolean }> = [];
+  private imgs: Array<PlacedImage> = [];
 
   /** Page size is now PER PAGE, not a global constant.
    *  It defaults to A4 portrait, so `new PdfPage()` behaves exactly as it did before —
@@ -249,18 +374,36 @@ export class PdfPage {
    * progressive JPEG (DCTDecode) is supported by this dependency-free writer — a passport photo
    * off a phone is a JPEG, which is exactly the case an ID card needs.
    */
-  image(jpeg: Buffer, x: number, y: number, w: number, h: number): boolean {
-    const info = parseJpeg(jpeg);
-    if (!info) return false;
+  image(bytes: Buffer, x: number, y: number, w: number, h: number): boolean {
     const name = `Im${this.imgs.length}`;
-    this.imgs.push({ name, data: jpeg, w: info.width, h: info.height, gray: info.components === 1 });
+    const info = parseJpeg(bytes);
+    if (info) {
+      this.imgs.push({ name, data: bytes, w: info.width, h: info.height, gray: info.components === 1, jpeg: true });
+    } else {
+      // FB-2026-034(a) — a PNG (the client's transparent logo) is inflated, unfiltered and
+      // embedded as /FlateDecode, with its alpha channel as an /SMask so it stays transparent.
+      const png = parsePng(bytes);
+      if (!png) return false;
+      this.imgs.push({ name, data: png.data, w: png.width, h: png.height, gray: png.gray, jpeg: false, alpha: png.alpha });
+    }
     // PDF image space is a 1x1 unit square mapped by the cm matrix; origin bottom-left.
     this.ops.push(`q ${f(w)} 0 0 ${f(h)} ${f(x)} ${f(this.y(y + h))} cm /${name} Do Q`);
     return true;
   }
 
-  /** The JPEG XObjects placed on this page (consumed by buildPdf). */
-  get images(): Array<{ name: string; data: Buffer; w: number; h: number; gray: boolean }> { return this.imgs; }
+  /**
+   * Natural pixel size of an image, so a caller can fit it in a box WITHOUT stretching it.
+   * FB-2026-034(a): the logo was drawn into a fixed 50x50 square — "the logo is getting spoiled".
+   */
+  static measure(bytes: Buffer): { width: number; height: number } | null {
+    const j = parseJpeg(bytes);
+    if (j) return { width: j.width, height: j.height };
+    const p = parsePng(bytes);
+    return p ? { width: p.width, height: p.height } : null;
+  }
+
+  /** The image XObjects placed on this page (consumed by buildPdf). */
+  get images(): Array<PlacedImage> { return this.imgs; }
 
   get content(): string { return this.ops.join('\n'); }
 }
@@ -286,10 +429,22 @@ export function buildPdf(pages: PdfPage[], meta: { title?: string; author?: stri
     // (as latin1, which round-trips 1:1 through the final latin1 Buffer).
     const xobjRefs: string[] = [];
     for (const img of p.images) {
+      // A JPEG goes in verbatim (/DCTDecode). A decoded PNG goes in as raw samples, deflated
+      // (/FlateDecode); its alpha channel becomes a /DeviceGray /SMask so the transparent part
+      // of the client's logo really is transparent on the header band — FB-2026-034(a).
+      let smask = '';
+      if (img.alpha) {
+        const a = deflateSync(img.alpha);
+        const aId = add(`<< /Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} `
+          + `/ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${a.length} >>`
+          + `\nstream\n${a.toString('latin1')}\nendstream`);
+        smask = ` /SMask ${aId} 0 R`;
+      }
+      const bytes = img.jpeg ? img.data : deflateSync(img.data);
       const dict = `<< /Type /XObject /Subtype /Image /Width ${img.w} /Height ${img.h} `
         + `/ColorSpace ${img.gray ? '/DeviceGray' : '/DeviceRGB'} /BitsPerComponent 8 `
-        + `/Filter /DCTDecode /Length ${img.data.length} >>`;
-      const id = add(`${dict}\nstream\n${img.data.toString('latin1')}\nendstream`);
+        + `/Filter ${img.jpeg ? '/DCTDecode' : '/FlateDecode'}${smask} /Length ${bytes.length} >>`;
+      const id = add(`${dict}\nstream\n${bytes.toString('latin1')}\nendstream`);
       xobjRefs.push(`/${img.name} ${id} 0 R`);
     }
     const resources = `<< ${fontDict}${xobjRefs.length ? ` /XObject << ${xobjRefs.join(' ')} >>` : ''} >>`;

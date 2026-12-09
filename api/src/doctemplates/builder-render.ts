@@ -24,7 +24,17 @@ export interface DocData {
   revoked?: boolean;
 }
 
-const jpeg = (dataUrl: string): Buffer | null => (dataUrl && dataUrl.startsWith('data:image/jpeg;base64,') ? Buffer.from(dataUrl.slice(23), 'base64') : null);
+/**
+ * The bytes behind an uploaded image. FB-2026-034(a) (client, 1 Dec 2026) — this used to accept
+ * `data:image/jpeg;base64,` ONLY, so his transparent PNG logo was dropped without a word and the
+ * vertical's own logo was printed instead. PNG is read too now (the PDF writer decodes it and
+ * keeps its transparency); anything else still returns null and the caller falls back.
+ */
+const imgBytes = (dataUrl: string): Buffer | null => {
+  if (!dataUrl) return null;
+  const m = /^data:image\/(jpeg|png);base64,/.exec(dataUrl);
+  return m ? Buffer.from(dataUrl.slice(m[0].length), 'base64') : null;
+};
 const MUTED = rgb('#6b7280'); const INK = rgb('#111827'); const RULE = rgb('#d9dbe3'); const SOFT = rgb('#f4f5fb');
 const CARD_W = 153.07; const CARD_H = 242.65;   // CR80 in points
 
@@ -59,20 +69,46 @@ export function renderDoc(type: DocType, cfg: DocConfig, data: DocData): Buffer 
 
 /* -------------------------------------------------------------------- A4 */
 
+/**
+ * THE HEADER BAND — FB-2026-034(a) (client, 1 Dec 2026): "the logo is getting spoiled … make
+ * this a box type so that we can move it forward … adjust the logo properly", and "first fix
+ * the header / logo, then I will see it".
+ *
+ * Three things were wrong and all three are fixed here:
+ *  1. the logo was drawn at a HARD-CODED `p.image(logo, M, 12, 50, 50)` — one place, one size,
+ *     and STRETCHED into a square, which is what "getting spoiled" looks like on a wide logo.
+ *     It now has a BOX (branding.logo_x/y/w/h, dragged and resized in the builder) and is FITTED
+ *     inside it with its own aspect ratio, centred, never stretched;
+ *  2. the band's height was fixed at 74pt, so a taller logo spilled out of the colour. The band
+ *     grows to hold the box;
+ *  3. the name / tagline / contact lines were clipped at `PW - x - M - 160` ALWAYS — 160pt
+ *     reserved for a title that is only drawn in the band when it is right-aligned. That is the
+ *     website being cut off. The strip is reserved only when there is something in it.
+ */
 function header(p: PdfPage, cfg: DocConfig, data: DocData, M: number, PW: number): number {
   const b = cfg.branding; const bg = rgb(b.header_bg); const fg = rgb(b.header_text);
-  const H = 74;
+  const tAlign = b.title_align;
+  const logo = (b.show_logo && (imgBytes(b.logo) ?? data.logo)) || null;
+  const box = { x: b.logo_x ?? M, y: b.logo_y ?? 12, w: b.logo_w ?? 50, h: b.logo_h ?? 50 };
+  const H = Math.max(74, logo ? box.y + box.h + 12 : 0);
   p.rect(0, 0, PW, H, bg);
   let x = M;
-  const logo = (b.show_logo && (jpeg(b.logo) ?? data.logo)) || null;
-  if (logo && p.image(logo, M, 12, 50, 50)) x = M + 60;
+  if (logo) {
+    const nat = PdfPage.measure(logo);
+    const sc = nat ? Math.min(box.w / nat.width, box.h / nat.height) : 1;
+    const lw = nat ? nat.width * sc : box.w; const lh = nat ? nat.height * sc : box.h;
+    const drawn = p.image(logo, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2, lw, lh);
+    // the text column starts after the logo only while the logo is on the left of the page
+    if (drawn && box.x < PW / 2) x = Math.max(M, box.x + box.w + 10);
+  }
   const name = b.institute_name || data.fields.institute_name || '';
-  p.text(PdfPage.clip(name, PW - x - M - 160, 15, 'Helvetica-Bold'), x, 30, { size: 15, font: 'Helvetica-Bold', color: fg });
-  if (b.tagline) p.text(PdfPage.clip(b.tagline, PW - x - M - 160, 8.5), x, 43, { size: 8.5, color: fg });
+  const reserve = tAlign === 'right' ? 160 : 0;       // the title block's strip, when it is used
+  const textW = Math.max(60, PW - x - M - reserve);
+  p.text(PdfPage.clip(name, textW, 15, 'Helvetica-Bold'), x, 30, { size: 15, font: 'Helvetica-Bold', color: fg });
+  if (b.tagline) p.text(PdfPage.clip(b.tagline, textW, 8.5), x, 43, { size: 8.5, color: fg });
   const contact = [b.address || data.fields.institute_address, [b.phone || data.fields.institute_phone, b.email || data.fields.institute_email, b.website].filter(Boolean).join('  ·  ')].filter(Boolean);
-  contact.forEach((c, i) => p.text(PdfPage.clip(String(c), PW - x - M - 160, 7.5), x, 54 + i * 10, { size: 7.5, color: fg }));
+  contact.forEach((c, i) => p.text(PdfPage.clip(String(c), textW, 7.5), x, 54 + i * 10, { size: 7.5, color: fg }));
   // title block
-  const tAlign = b.title_align;
   if (tAlign === 'right') p.text(b.title, PW - M - 200, 34, { size: 14, font: 'Helvetica-Bold', color: fg, align: 'right', width: 200 });
   let y = H + 18;
   if (tAlign !== 'right') {
@@ -180,12 +216,12 @@ function renderSheet(cfg: DocConfig, data: DocData): PdfPage[] {
   const sigW = (W - (qrSize ? qrSize + 16 : 0)) / Math.max(1, sigs.length);
   sigs.forEach((s, i) => {
     const x = M + i * sigW;
-    const img = jpeg(s.image); if (img) p.image(img, x, y, Math.min(110, sigW - 10), 36);
+    const img = imgBytes(s.image); if (img) p.image(img, x, y, Math.min(110, sigW - 10), 36);
     p.line(x, y + 44, x + Math.min(150, sigW - 14), y + 44, { color: INK, width: 0.6 });
     if (s.name) p.text(PdfPage.clip(s.name, sigW - 10, fs), x, y + 56, { size: fs, font: 'Helvetica-Bold' });
     p.text(PdfPage.clip(s.label, sigW - 10, fs - 1), x, y + (s.name ? 67 : 56), { size: fs - 1, color: MUTED });
   });
-  const stamp = jpeg(cfg.footer.stamp_img);
+  const stamp = imgBytes(cfg.footer.stamp_img);
   if (stamp) p.image(stamp, M + Math.min(sigs.length, 2) * sigW - 70, y - 6, 60, 60);
   if (qrSize) {
     drawQr(p, data.verify_url as string, M + W - qrSize, y - 4, qrSize);
@@ -219,7 +255,7 @@ function renderCertificate(cfg: DocConfig, data: DocData): PdfPage[] {
   };
   frame(M * 0.5, cfg.branding.accent, 2.5); frame(M * 0.5 + 6, cfg.branding.accent, 0.6);
   let y = M + 30;
-  const logo = (cfg.branding.show_logo && (jpeg(cfg.branding.logo) ?? data.logo)) || null;
+  const logo = (cfg.branding.show_logo && (imgBytes(cfg.branding.logo) ?? data.logo)) || null;
   if (logo) { p.image(logo, PW / 2 - 28, y - 10, 56, 56); y += 56; }
   const name = cfg.branding.institute_name || data.fields.institute_name || '';
   p.text(name, 0, y + 8, { size: 16, font: 'Helvetica-Bold', align: 'center', width: PW, color: INK }); y += 24;
@@ -251,12 +287,12 @@ function renderCertificate(cfg: DocConfig, data: DocData): PdfPage[] {
   const span = PW - M * 3 - (qr ? qr + 20 : 0);
   sigs.forEach((s, i) => {
     const cx = M * 1.5 + (span / sigs.length) * (i + 0.5);
-    const img = jpeg(s.image); if (img) p.image(img, cx - 50, by - 34, 100, 32);
+    const img = imgBytes(s.image); if (img) p.image(img, cx - 50, by - 34, 100, 32);
     p.line(cx - 70, by, cx + 70, by, { color: INK, width: 0.6 });
     if (s.name) p.text(s.name, cx - 90, by + 12, { size: 9, font: 'Helvetica-Bold', align: 'center', width: 180 });
     p.text(s.label, cx - 90, by + (s.name ? 23 : 12), { size: 8, color: MUTED, align: 'center', width: 180 });
   });
-  const stamp = jpeg(cfg.footer.stamp_img);
+  const stamp = imgBytes(cfg.footer.stamp_img);
   if (stamp) p.image(stamp, PW / 2 - 30, by - 50, 60, 60);
   if (qr) { drawQr(p, data.verify_url as string, PW - M * 1.5 - qr, by - 40, qr); p.text('Scan to verify', PW - M * 1.5 - qr, by + 34, { size: 6.5, color: MUTED, align: 'center', width: qr }); }
   if (cfg.footer.disclaimer) p.text(PdfPage.clip(cfg.footer.disclaimer, PW - M * 4, 7), 0, PH - M * 0.5 - 14, { size: 7, color: MUTED, align: 'center', width: PW });
@@ -282,7 +318,7 @@ function renderCard(cfg: DocConfig, data: DocData): PdfPage[] {
   const M = cfg.page.margin; const fs = cfg.design.font_size; const fg = rgb(cfg.branding.header_text);
   const H = land ? 30 : 38;
   p.rect(0, 0, PW, H, rgb(cfg.branding.header_bg));
-  const logo = (cfg.branding.show_logo && (jpeg(cfg.branding.logo) ?? data.logo)) || null;
+  const logo = (cfg.branding.show_logo && (imgBytes(cfg.branding.logo) ?? data.logo)) || null;
   let tx = M;
   if (logo && p.image(logo, M, 5, H - 10, H - 10)) tx = M + H - 4;
   const name = cfg.branding.institute_name || data.fields.institute_name || '';
@@ -323,7 +359,7 @@ function renderCard(cfg: DocConfig, data: DocData): PdfPage[] {
   if (qr) drawQr(p, data.verify_url as string, PW - M - qr, qrTop, qr);
   if (sig) {
     const sy = sigY;
-    const img = jpeg(sig.image); if (img) p.image(img, M, sy - 20, 54, 16);
+    const img = imgBytes(sig.image); if (img) p.image(img, M, sy - 20, 54, 16);
     p.line(M, sy, M + 60, sy, { color: INK, width: 0.4 });
     p.text(PdfPage.clip(sig.label, 70, 5), M, sy + 6, { size: 5, color: MUTED });
   }

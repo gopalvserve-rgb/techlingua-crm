@@ -1,5 +1,5 @@
 import { formatINR } from '../common/money.util';
-import { PdfPage, Rgb, buildPdf, parseJpeg, rgb } from '../pdf/pdf.util';
+import { PdfPage, Rgb, buildPdf, rgb } from '../pdf/pdf.util';
 import { InvoiceTemplateConfig, fillVars } from './template-config';
 import { InvoiceTplData } from './template-data';
 
@@ -18,16 +18,18 @@ const INK = rgb('#1f2937');
 const MUTED = rgb('#6b7280');
 const RULE = rgb('#d9dbe3');
 
+/** The bytes behind an uploaded JPEG or PNG data URL (FB-2026-034(a): PNG was dropped). */
 function jpegOf(dataUrl: string): Buffer | null {
-  if (!dataUrl || !dataUrl.startsWith('data:image/jpeg;base64,')) return null;
-  const b = Buffer.from(dataUrl.slice(23), 'base64');
-  return parseJpeg(b) ? b : null;
+  const m = dataUrl ? /^data:image\/(jpeg|png);base64,/.exec(dataUrl) : null;
+  if (!m) return null;
+  const b = Buffer.from(dataUrl.slice(m[0].length), 'base64');
+  return PdfPage.measure(b) ? b : null;
 }
-/** draw a JPEG data URL fitted into (maxW × maxH); returns the drawn size */
+/** draw a JPEG or PNG data URL fitted into (maxW × maxH); returns the drawn size */
 function drawImg(p: PdfPage, dataUrl: string, x: number, y: number, maxW: number, maxH: number, alignRight = false): { w: number; h: number } {
   const buf = jpegOf(dataUrl);
   if (!buf) return { w: 0, h: 0 };
-  const info = parseJpeg(buf)!;
+  const info = PdfPage.measure(buf)!;
   const s = Math.min(maxW / info.width, maxH / info.height);
   const w = info.width * s; const h = info.height * s;
   p.image(buf, alignRight ? x + maxW - w : x, y, w, h);

@@ -12,6 +12,10 @@ export interface DocConfig {
   page: { size: 'A4' | 'Letter' | 'CARD'; orientation: 'portrait' | 'landscape'; margin: number };
   branding: {
     institute_name: string; tagline: string; title: string; show_logo: boolean; logo: string;
+    /** FB-2026-034(a) - the logo's own BOX on the header band, in points: where it sits and how
+     *  big it may be. The logo is FITTED inside it (never stretched), so "adjust the logo
+     *  properly" is a drag and a resize instead of a hard-coded 50x50 square. */
+    logo_x: number; logo_y: number; logo_w: number; logo_h: number;
     address: string; phone: string; email: string; website: string;
     header_bg: string; header_text: string; accent: string; title_align: 'left' | 'center' | 'right';
   };
@@ -33,7 +37,9 @@ export function defaultDocConfig(type: DocType): DocConfig {
     v: 1,
     page: { size: d.page === 'CARD' ? 'CARD' : 'A4', orientation: d.orientation, margin: d.page === 'CARD' ? 10 : 36 },
     branding: {
-      institute_name: '', tagline: '', title: d.title, show_logo: true, logo: '', address: '', phone: '', email: '', website: '',
+      institute_name: '', tagline: '', title: d.title, show_logo: true, logo: '',
+      logo_x: d.page === 'CARD' ? 10 : 36, logo_y: 12, logo_w: 50, logo_h: 50,
+      address: '', phone: '', email: '', website: '',
       header_bg: '#4f46e5', header_text: '#ffffff', accent: '#4f46e5', title_align: d.module === 'Certificates' ? 'center' : 'right',
     },
     groups: d.groups.map((g) => ({ key: g.key, title: g.title, visible: true, fields: g.fields.map((x) => ({ ...x })) })),
@@ -56,8 +62,20 @@ const color = (v: unknown, dflt: string): string => (typeof v === 'string' && /^
 const oneOf = <T extends string | number>(v: unknown, opts: readonly T[], dflt: T): T => (opts.includes(v as T) ? (v as T) : dflt);
 const num = (v: unknown, min: number, max: number, dflt: number): number => { const n = Number(v); return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : dflt; };
 export const MAX_IMAGE_CHARS = 820_000;
-const image = (v: unknown): string =>
-  (typeof v === 'string' && v.startsWith('data:image/jpeg;base64,') && v.length <= MAX_IMAGE_CHARS && /^[A-Za-z0-9+/=]+$/.test(v.slice(23)) ? v : '');
+/**
+ * An uploaded image, kept inline in the template as a data URL.
+ *
+ * FB-2026-034(a) (client, 1 Dec 2026): "a transparent logo does not come through". JPEG was the
+ * ONLY accepted type here, so saving a PNG logo silently stored an empty string — the upload
+ * looked like it worked and the receipt kept printing the old logo. PNG is accepted now (the PDF
+ * writer decodes it and keeps its alpha channel); the size cap and the strict base64 check are
+ * unchanged, so nothing else can be smuggled in.
+ */
+const image = (v: unknown): string => {
+  if (typeof v !== 'string' || v.length > MAX_IMAGE_CHARS) return '';
+  const m = /^data:image\/(jpeg|png);base64,/.exec(v);
+  return m && /^[A-Za-z0-9+/=]+$/.test(v.slice(m[0].length)) ? v : '';
+};
 
 /** Keep the saved order / labels / visibility for known keys; append missing; drop unknown. */
 function orderedFields(saved: unknown, catalog: CatField[]): CatField[] {
@@ -101,7 +119,11 @@ export function sanitizeDocConfig(type: DocType, raw: unknown): DocConfig {
       margin: num(p.margin, size === 'CARD' ? 4 : 18, size === 'CARD' ? 24 : 72, d.page.margin) },
     branding: {
       institute_name: str(b.institute_name, 120), tagline: str(b.tagline, 160), title: str(b.title, 60, d.branding.title) || d.branding.title,
-      show_logo: bool(b.show_logo, true), logo: image(b.logo), address: str(b.address, 300), phone: str(b.phone, 60),
+      show_logo: bool(b.show_logo, true), logo: image(b.logo),
+      // FB-2026-034(a) - the logo's box, clamped to something that can still be seen on a page
+      logo_x: num(b.logo_x, 0, 760, d.branding.logo_x), logo_y: num(b.logo_y, 0, 200, d.branding.logo_y),
+      logo_w: num(b.logo_w, 12, 300, d.branding.logo_w), logo_h: num(b.logo_h, 12, 200, d.branding.logo_h),
+      address: str(b.address, 300), phone: str(b.phone, 60),
       email: str(b.email, 120), website: str(b.website, 120),
       header_bg: color(b.header_bg, d.branding.header_bg), header_text: color(b.header_text, d.branding.header_text),
       accent: color(b.accent, d.branding.accent), title_align: oneOf(b.title_align, ['left', 'center', 'right'] as const, d.branding.title_align),

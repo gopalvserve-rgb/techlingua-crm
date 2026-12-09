@@ -76,16 +76,41 @@ export function ColorIn({ value, onChange, disabled }: { value: string; onChange
   );
 }
 
-/** PNG / JPG / SVG → a JPEG data URL (white background, ≤ 700 px) the PDF writer can embed. */
+/**
+ * PNG / JPG / SVG → a data URL (≤ 700 px) the PDF writer can embed.
+ *
+ * FB-2026-034(a) (client, 1 Dec 2026): "a transparent logo does not come through". A logo was
+ * painted onto a WHITE rectangle here and exported as JPEG before it ever left the browser, so
+ * a transparent PNG arrived on the server already flattened — it printed as a white box on the
+ * coloured header band. A file that CAN carry transparency (PNG, SVG, WebP, GIF) now stays PNG
+ * on a transparent canvas; a photo (JPEG) still becomes a JPEG, which is far smaller for it.
+ */
+const KEEPS_ALPHA = /image\/(png|svg\+xml|webp|gif)/i;
 export async function toJpeg(file: File, maxW = 700): Promise<string> {
   const url = URL.createObjectURL(file);
+  const alpha = KEEPS_ALPHA.test(file.type || '');
   try {
     const img = new Image();
     await new Promise<void>((ok, bad) => { img.onload = () => ok(); img.onerror = () => bad(new Error('That file is not an image.')); img.src = url; });
     const s = Math.min(1, maxW / (img.naturalWidth || maxW));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round((img.naturalWidth || maxW) * s)); c.height = Math.max(1, Math.round((img.naturalHeight || maxW / 2) * s));
-    const g = c.getContext('2d')!; g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    const g = c.getContext('2d')!;
+    if (!alpha) { g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); }
+    g.drawImage(img, 0, 0, c.width, c.height);
+    if (alpha) {
+      let w = c.width; let out = c.toDataURL('image/png');
+      // a big PNG is re-drawn smaller rather than re-compressed — PNG has no quality dial
+      while (out.length > 800_000 && w > 140) {
+        w = Math.round(w * 0.75);
+        const c2 = document.createElement('canvas');
+        c2.width = w; c2.height = Math.max(1, Math.round((c.height / c.width) * w));
+        c2.getContext('2d')!.drawImage(c, 0, 0, c2.width, c2.height);
+        out = c2.toDataURL('image/png');
+      }
+      if (out.length > 800_000) throw new Error('That image is too large — use one under about 500 KB.');
+      return out;
+    }
     let q = 0.9; let out = c.toDataURL('image/jpeg', q);
     while (out.length > 800_000 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
     if (out.length > 800_000) throw new Error('That image is too large — use one under about 500 KB.');

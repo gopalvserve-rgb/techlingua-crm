@@ -28,13 +28,18 @@ describe('document builder catalogue + config', () => {
     expect(cfg.groups.map((g) => g.key).sort()).toEqual(docTypeDef('fee_receipt')!.groups.map((g) => g.key).sort());
   });
 
-  it('only JPEG data URLs are kept as images, colours validated, custom fields capped', () => {
+  // FB-2026-034(a) (client, 1 Dec 2026): PNG joins JPEG here. It used to be JPEG ONLY, so
+  // saving his transparent PNG logo stored an empty string - the upload looked like it had
+  // worked and the receipt went on printing the old logo.
+  it('only JPEG and PNG data URLs are kept as images, colours validated, custom fields capped', () => {
     const cfg = sanitizeDocConfig('certificate', {
       branding: { logo: 'data:image/png;base64,AAAA', accent: 'red', header_bg: '#123ABC' },
       footer: { signatories: [{ label: 'A', image: 'data:image/jpeg;base64,/9j/AA==' }, { label: 'B' }, { label: 'C' }, { label: 'D' }] },
       custom_fields: Array.from({ length: 30 }, (_, i) => ({ label: `L${i}`, value: 'v' })),
     });
-    expect(cfg.branding.logo).toBe('');
+    expect(cfg.branding.logo).toBe('data:image/png;base64,AAAA');
+    expect(sanitizeDocConfig('certificate', { branding: { logo: 'data:image/gif;base64,AAAA' } }).branding.logo).toBe('');
+    expect(sanitizeDocConfig('certificate', { branding: { logo: 'javascript:alert(1)' } }).branding.logo).toBe('');
     expect(cfg.branding.accent).toBe(defaultDocConfig('certificate').branding.accent);
     expect(cfg.branding.header_bg).toBe('#123abc');
     expect(cfg.footer.signatories).toHaveLength(3);

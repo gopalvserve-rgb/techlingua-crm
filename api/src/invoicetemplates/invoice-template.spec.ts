@@ -31,14 +31,18 @@ describe('sanitizeConfig', () => {
     expect(c.sections.slice(0, 2).map((s) => s.key)).toEqual(['summary', 'header']);
   });
 
-  it('accepts only #rrggbb colours and JPEG data URLs (no script, no remote image)', () => {
+  // FB-2026-034(a) (client, 1 Dec 2026) - PNG joins JPEG, so a logo with transparency survives
+  // being saved. A remote URL or a script URL is still refused.
+  it('accepts only #rrggbb colours and JPEG/PNG data URLs (no script, no remote image)', () => {
     const c = sanitizeConfig({ branding: { accent: 'red;background:url(x)', logo: 'https://evil/logo.png', header_bg: '#FF0000' },
       footer: { upi_qr: 'data:image/png;base64,AAAA', stamp_img: 'data:image/jpeg;base64,/9j/4AAQ' } });
     expect(c.branding.accent).toBe('#4f46e5');
     expect(c.branding.header_bg).toBe('#ff0000');
     expect(c.branding.logo).toBe('');
-    expect(c.footer.upi_qr).toBe('');
+    expect(c.footer.upi_qr).toBe('data:image/png;base64,AAAA');
     expect(c.footer.stamp_img).toBe('data:image/jpeg;base64,/9j/4AAQ');
+    expect(sanitizeConfig({ branding: { logo: 'javascript:alert(1)' } }).branding.logo).toBe('');
+    expect(sanitizeConfig({ footer: { upi_qr: 'data:image/svg+xml;base64,AAAA' } }).footer.upi_qr).toBe('');
   });
 
   it('fills {{variables}} and leaves unknown ones visible', () => {
