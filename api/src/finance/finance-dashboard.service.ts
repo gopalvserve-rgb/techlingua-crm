@@ -90,6 +90,14 @@ export class FinanceDashboardService {
     const rw = this.resolver.buildScopeWhere(scope, RECEIPT_COLS, rp)
       + this.narrow({ branch: 'fr.branch_id', vertical: 'fr.vertical_id', counsellor: 'e.counsellor_id',
                      course: 'e.course_id', status: 'e.status', batch: 'e.batch_id', mode: 'fr.mode' }, opts, rp);
+    // EVERY query is handed the params array it actually uses. Postgres refuses a bind with
+    // more parameters than the statement has placeholders ("bind message supplies 2 parameters,
+    // but prepared statement requires 0"), so the all-time queries below must NOT be given the
+    // DateRange parameters that only the in-range ones reference. Caught by running the deployed
+    // code against the live database for FB-2026-031: as an admin (whose scope is a bare `1=1`
+    // with no parameters of its own), picking ANY date range on the Finance Dashboard made the
+    // whole screen fail. It matters more now the screen opens on a period by default.
+    const rpNoDate = [...rp];
     // optional date range on the receipt date
     let rDate = '';
     if (dr.from) { rp.push(dr.from); rDate += ` AND fr.received_at >= $${rp.length}::date`; }
@@ -101,7 +109,7 @@ export class FinanceDashboardService {
               COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.received_at >= date_trunc('month', now())), 0) AS mtd_minor,
               COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.received_at >= date_trunc('day', now())), 0) AS today_minor,
               count(*) AS receipts
-       ${rBase}`, rp);
+       ${rBase}`, rpNoDate);
     // in-range collection (respects the DateRange)
     //
     // FB-2026-031 (client, 30 Nov 2026) — the client's Finance Dashboard splits the period's
@@ -147,7 +155,7 @@ export class FinanceDashboardService {
          FROM fee_receipt fr JOIN enrolment e ON e.id = fr.enrolment_id
          JOIN lead l ON l.id = e.lead_id JOIN branch b ON b.id = fr.branch_id
         WHERE fr.deleted_at IS NULL AND ${rw}
-        ORDER BY fr.received_at DESC LIMIT 8`, rp);
+        ORDER BY fr.received_at DESC LIMIT 8`, rpNoDate);
 
     // ---- outstanding / top dues (enrolment, live snapshot) ----
     const ep: unknown[] = [];
@@ -178,6 +186,7 @@ export class FinanceDashboardService {
     const fp: unknown[] = [];
     const fw = this.resolver.buildScopeWhere(scope, REFUND_COLS, fp)
       + this.narrow({ branch: 'rf.branch_id', vertical: 'rf.vertical_id', counsellor: 'e.counsellor_id', course: 'e.course_id' }, opts, fp);
+    const fpNoDate = [...fp];
     let fDate = '';
     if (dr.from) { fp.push(dr.from); fDate += ` AND rf.refunded_at >= $${fp.length}::date`; }
     if (dr.to) { fp.push(dr.to); fDate += ` AND rf.refunded_at < ($${fp.length}::date + 1)`; }
@@ -185,7 +194,7 @@ export class FinanceDashboardService {
                      WHERE rf.deleted_at IS NULL AND rf.status = 'approved' AND ${fw}`;
     const refAll = await this.db.one<any>(
       `SELECT COALESCE(sum(rf.amount_minor), 0) AS all_time_minor,
-              count(*) AS n ${refBase}`, fp);
+              count(*) AS n ${refBase}`, fpNoDate);
     const refRange = await this.db.one<any>(
       `SELECT COALESCE(sum(rf.amount_minor), 0) AS range_minor ${refBase}${fDate}`, fp);
 

@@ -98,6 +98,42 @@ describe('FB-2026-031 — the Finance Dashboard cards the client specified', () 
     expect(bizSql).toContain('e.created_at >=');
   });
 
+  /**
+   * Found by running the DEPLOYED code against the live database on 9 Dec: as an admin (whose
+   * RBAC scope is a bare `1=1` with no parameters of its own), picking ANY date range on the
+   * Finance Dashboard made the whole screen fail with
+   *   "bind message supplies 2 parameters, but prepared statement requires 0"
+   * - the all-time queries were being handed the DateRange parameters that only the in-range
+   * queries reference, and Postgres refuses a bind with more parameters than placeholders. It
+   * matters more now the screen opens on a period by default.
+   */
+  it('hands every query exactly the parameters it uses (a date range must not break the screen)', async () => {
+    const bad: string[] = [];
+    const check = (sql: string, params: unknown[] = []) => {
+      const highest = [...sql.matchAll(/\$(\d+)/g)].reduce((a, m) => Math.max(a, Number(m[1])), 0);
+      if (highest !== params.length) bad.push(`needs $1..$${highest} but got ${params.length}: ${sql.slice(0, 70)}`);
+    };
+    const one = async (sql: string, params?: unknown[]) => {
+      check(sql, params);
+      if (/today_minor/.test(sql)) return canned.coll;
+      if (/fresh_minor/.test(sql)) return canned.rangeColl;
+      if (/business_minor/.test(sql)) return canned.business;
+      if (/collectible_minor/.test(sql)) return canned.coll2;
+      if (/current_month_minor/.test(sql)) return canned.inst;
+      if (/overdue_collected_minor/.test(sql)) return canned.overdueColl;
+      if (/with_dues/.test(sql)) return canned.dues;
+      if (/invoiced_minor/.test(sql)) return canned.inv;
+      if (/AS n/.test(sql) && /refund/.test(sql)) return canned.refAll;
+      if (/range_minor/.test(sql) && /refund/.test(sql)) return canned.refRange;
+      return null;
+    };
+    const db: any = { one, query: async (sql: string, params?: unknown[]) => { check(sql, params); return []; } };
+    // an admin: `1=1`, no parameters of its own - the case that was broken
+    const svc = new FinanceDashboardService(db, { buildScopeWhere: () => '1=1' } as any);
+    await svc.dashboard({ all: true, filters: [] } as any, { from: '2026-12-01', to: '2026-12-09' });
+    expect(bad).toEqual([]);
+  });
+
   it('splits the period on the enrolment FIRST receipt, so All time still reports both halves', async () => {
     const { svc, seen } = svcWith(canned);
     await svc.dashboard({ all: true, filters: [] } as any, {});
