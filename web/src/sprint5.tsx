@@ -1992,8 +1992,16 @@ export function FeeCollection() {
           color: 'var(--indigo)',
         }))}
         empty="No payments recorded yet" />
+      {/* FB-2026-054 (client, 8 Dec 2026) - "you have put a scroller on the SCREEN … this table
+          is not scrolling … this is the heading of this whole portion, see, it goes up, so you
+          don't know which column it is for. Put this scroller on the table." This was the only
+          finance list WITHOUT `fill`: Fee Invoices, Refunds, Payment Plans, Fee Management,
+          Revenue and the Collection Report all have it, so only here did the column header
+          scroll off the top of the page with the rest of the screen. `fill` gives the rows
+          their own box with the header locked to the top of it - and, like every other list,
+          the Columns chooser. */}
       <TableCard
-        title="Fee Receipt Records" icon="rupee"
+        fill title="Fee Receipt Records" icon="rupee"
         cols={['Receipt', 'Student', 'Enrolment', 'Paid Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
         empty="No payments recorded yet"
         rows={rows.map((r): Cell[] => {
