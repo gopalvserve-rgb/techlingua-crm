@@ -67,7 +67,7 @@ describe('FB-2026-051 — a converted student carries its admission date and its
     const q = backfill(queries);
     expect(q).toBeTruthy();
     const istToday = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
-    expect(q!.params).toEqual([33, istToday, 100]);
+    expect(q!.params).toEqual([33, istToday, 100, 31]);
   });
 
   it('it never overwrites a date or a course already on the record — COALESCE both ways', async () => {
@@ -111,5 +111,43 @@ describe('FB-2026-051 — the profile reads what the enrolment knows', () => {
     // and the admission date: recorded if typed, else derived from the conversion, saying which
     expect(sql).toMatch(/COALESCE\(s\.admission_date, date\(s\.created_at \+ interval '330 minutes'\)\) AS admission_date/);
     expect(sql).toMatch(/AS admission_date_source/);
+  });
+});
+
+/**
+ * FB-2026-051 RE-OPENED (client, 9 Dec 2026): "rename Registration Date to Lead Date and fill
+ * the enquiry date". The row had always been an empty box nobody typed in; it is the day the
+ * ENQUIRY arrived, so it is written from the lead at conversion and derived from the lead on the
+ * students converted before that.
+ */
+describe('FB-2026-051 re-opened — Lead Date is the enquiry date', () => {
+  it('conversion writes the lead date from the lead, without overwriting one already typed', async () => {
+    const { svc, queries } = svcFor();
+    await svc.convert({ lead_id: 31, courses: [{ course_id: 100 }] }, { id: 5 }, scopeAll);
+    const q = backfill(queries)!;
+    expect(q.sql).toMatch(/registration_date = COALESCE\(registration_date,/);
+    // read from the lead itself, as an Indian calendar day
+    expect(q.sql).toMatch(/SELECT date\(created_at \+ interval '330 minutes'\) FROM lead WHERE id = \$4::bigint/);
+    expect(q.params[3]).toBe(31);
+  });
+
+  it("the profile falls back to the lead's own creation date and says where it came from", async () => {
+    const seen: string[] = [];
+    const db = {
+      one: async (sql: string) => { seen.push(sql); return { id: 33, full_name: 'ZZTEST Sachi' }; },
+      query: async () => [],
+      tx: async (fn: any) => fn({ query: async () => ({ rows: [] }) }),
+    };
+    const svc = new StudentService(db as never, resolver as never, {} as never);
+    await svc.get(33, scopeAll);
+    const sql = seen.find((q) => /FROM student s/.test(q))!;
+    expect(sql).toMatch(/COALESCE\(s\.registration_date, date\(l\.created_at \+ interval '330 minutes'\)\) AS registration_date/);
+    expect(sql).toMatch(/AS registration_date_source/);
+  });
+
+  it('the Edit profile date is validated under its new name', async () => {
+    const svc = new StudentService({} as never, resolver as never, {} as never);
+    expect(() => (svc as any).profilePairs({ registration_date: 'not-a-date' }))
+      .toThrow(/Lead Date is not a valid date/);
   });
 });

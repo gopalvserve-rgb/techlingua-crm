@@ -85,3 +85,36 @@ describe('FB-2026-051 — the Overview prints what the enrolment knows', () => {
     expect(screen.getByTestId('stu-training-mode').textContent).toBe('—');
   });
 });
+
+/**
+ * RE-OPENED (client, 9 Dec 2026): "rename Registration Date to Lead Date and fill the enquiry
+ * date." The box was never filled in by anybody; it is the day the enquiry arrived.
+ */
+describe('FB-2026-051 re-opened — the Lead Date row', () => {
+  it('is called Lead Date, not Registration Date', async () => {
+    PROFILE = profile({ registration_date: '2026-11-20', registration_date_source: 'lead' });
+    await open();
+    expect(document.body.textContent).toContain('Lead Date');
+    expect(document.body.textContent).not.toContain('Registration Date');
+  });
+
+  it('prints the enquiry date and says where it came from', async () => {
+    PROFILE = profile({ registration_date: '2026-11-20', registration_date_source: 'lead' });
+    await open();
+    const t = screen.getByTestId('stu-lead-date').textContent ?? '';
+    expect(t).toContain('20');
+    expect(t).toContain('enquiry date');
+  });
+
+  it('a date somebody typed is printed plainly, with no note', async () => {
+    PROFILE = profile({ registration_date: '2026-10-01', registration_date_source: 'recorded' });
+    await open();
+    expect(screen.getByTestId('stu-lead-date').textContent).not.toContain('enquiry date');
+  });
+
+  it('no lead and nothing typed still prints a dash', async () => {
+    PROFILE = profile({ registration_date: null, registration_date_source: null });
+    await open();
+    expect(screen.getByTestId('stu-lead-date').textContent).toContain('—');
+  });
+});

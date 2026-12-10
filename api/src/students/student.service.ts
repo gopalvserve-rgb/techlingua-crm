@@ -464,6 +464,13 @@ export class StudentService {
               -- screen says which of the two it is showing.
               COALESCE(s.admission_date, date(s.created_at + interval '330 minutes')) AS admission_date,
               CASE WHEN s.admission_date IS NOT NULL THEN 'recorded' ELSE 'converted' END AS admission_date_source,
+              -- FB-2026-051 re-opened (client, 9 Dec) — "rename Registration Date to Lead Date and
+              -- fill the enquiry date". The row is the day the ENQUIRY came in, so where nobody
+              -- typed one it is read from the lead this student was converted from (IST day), and
+              -- the screen says which of the two it is showing.
+              COALESCE(s.registration_date, date(l.created_at + interval '330 minutes')) AS registration_date,
+              CASE WHEN s.registration_date IS NOT NULL THEN 'recorded'
+                   WHEN l.created_at IS NOT NULL THEN 'lead' END AS registration_date_source,
               u.name AS owner_name, bt.name AS batch_name, e.enrolment_no, e.net_fee_minor,
               l.full_name AS lead_name, st.name AS state_name, ci.name AS city_name,
               sd.label AS status_label, sd.lms_access, sd.meaning AS status_meaning,
@@ -1423,7 +1430,7 @@ export class StudentService {
     date('dob', 'dob', 'Date of Birth');
     if (has('gender')) { const g = clean(dto.gender); out.push(['gender', g && GENDERS.includes(g) ? g : (g || null)]); }
     str('nationality', 'nationality', 64);
-    date('registration_date', 'registration_date', 'Registration Date');
+    date('registration_date', 'registration_date', 'Lead Date');
     date('admission_date', 'admission_date', 'Admission Date');
     // Contact
     phone('phone', 'phone');
@@ -1760,10 +1767,14 @@ export class StudentService {
         `UPDATE student
             SET admission_date = COALESCE(admission_date, $2::date),
                 course_id = COALESCE(course_id, $3::bigint),
+                -- FB-2026-051 re-opened — the Lead Date (was "Registration Date") is the day the
+                -- enquiry was created, so it is written from the lead at conversion time.
+                registration_date = COALESCE(registration_date,
+                  (SELECT date(created_at + interval '330 minutes') FROM lead WHERE id = $4::bigint)),
                 updated_at = now()
           WHERE id = $1::bigint`,
         [Number(out.id), new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10),
-          createdEnrolments.find((ce: any) => ce?.course_id)?.course_id ?? null],
+          createdEnrolments.find((ce: any) => ce?.course_id)?.course_id ?? null, leadId],
       );
       // client 11 Nov 2026 — staff Notification Settings: New Student / Course Enrolment
       await staffEvents()?.safeEmit('student_registered', {

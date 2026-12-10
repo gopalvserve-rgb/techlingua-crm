@@ -5741,7 +5741,8 @@ export function StudentModal({ initial, onClose, onSaved }: { initial?: any; onC
             {Txt('Date of Birth', 'dob', { type: 'date' })}
             {Sel('Gender', 'gender', GENDER_OPTS)}
             {Txt('Nationality', 'nationality', { ph: 'Indian' })}
-            {Txt('Registration Date', 'registration_date', { type: 'date' })}
+            {/* FB-2026-051 re-opened — "rename Registration Date to Lead Date" */}
+            {Txt('Lead Date', 'registration_date', { type: 'date' })}
             {Txt('Admission Date', 'admission_date', { type: 'date' })}
           </div>
           {/* --------------------- Branch / Vertical / Course / Owner ------------------ */}
@@ -6312,7 +6313,11 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
             ['Date of Birth', dmy(full.dob)],
             ['Gender', dash(full.gender)],
             ['Nationality', dash(full.nationality)],
-            ['Registration Date', dmy(full.registration_date)],
+            // FB-2026-051 re-opened — "rename Registration Date to Lead Date and fill the
+            // enquiry date": the day the enquiry came in, read from the lead when nobody typed one.
+            ['Lead Date', <span data-testid="stu-lead-date">{dmy(full.registration_date)}
+              {full.registration_date && full.registration_date_source === 'lead'
+                ? <span className="sub" style={{ fontSize: 10 }}> (enquiry date)</span> : null}</span>],
             // FB-2026-051 — "the admission date should be shown. When the student has been
             // converted, that is the admission date." It is recorded at conversion now; on the
             // students converted before that it is derived from the conversion itself, and the
