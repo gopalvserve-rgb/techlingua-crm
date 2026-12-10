@@ -78,7 +78,7 @@ describe('FB-2026-055 — the Activity query names the rows already in the table
     expect(sql).toMatch(/AS to_name/);
     expect(sql).toMatch(/AS from_name/);
     // the name the row carries wins; the master row is the fallback
-    expect(sql).toMatch(/COALESCE\(a\.to_value->>'name', cdt\.name, stt\.name, mst\.name\)/);
+    expect(sql).toMatch(/COALESCE\(a\.to_value->>'name', a\.to_value->>'stage', cdt\.name, stt\.name, mst\.name\)/);
     expect(sql).toMatch(/LEFT JOIN m_call_disposition cdt ON cdt\.id = a\.to_cd_id/);
     expect(sql).toMatch(/LEFT JOIN pipeline_stage     stt ON stt\.id = a\.to_stage_id/);
     expect(sql).toMatch(/LEFT JOIN m_status           mst ON mst\.id = a\.to_status_id/);
@@ -86,6 +86,9 @@ describe('FB-2026-055 — the Activity query names the rows already in the table
     expect(sql).toMatch(/WHEN la\.type = 'disposition'/);
     expect(sql).toMatch(/WHEN la\.type = 'stage_change'/);
     expect(sql).toMatch(/WHEN la\.type = 'status_change'/);
+    // the convert / enrolment paths write { stage_id, stage }, not { id, name } — both resolve
+    expect(sql).toMatch(/COALESCE\(la\.to_value->>'id', la\.to_value->>'stage_id'\)/);
+    expect(sql).toMatch(/a\.to_value->>'stage'/);
     // ...and only when it really is digits, so no row's JSON can reach the ::bigint cast
     const casts = sql.match(/::bigint/g) ?? [];
     expect(casts.length).toBe(6);

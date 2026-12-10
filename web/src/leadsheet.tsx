@@ -79,9 +79,11 @@ export function fieldChangeLines(to: unknown): string[] {
 }
 
 export function activityTitle(a: Activity, sourceName?: string): { tt: string; td: string } {
-  // the name the row carries, else the one the server resolved from its id
-  const toName = (a.to_value?.name ?? a.to_name ?? null) as string | null;
-  const fromName = (a.from_value?.name ?? a.from_name ?? null) as string | null;
+  // the name the row carries, else the one the server resolved from its id. The convert and
+  // enrolment paths write a stage row as { stage_id, stage } rather than { id, name }, so that
+  // shape is read too (FB-2026-055, found on the live rows).
+  const toName = (a.to_value?.name ?? a.to_value?.stage ?? a.to_name ?? null) as string | null;
+  const fromName = (a.from_value?.name ?? a.from_value?.stage ?? a.from_name ?? null) as string | null;
   switch (a.type) {
     case 'create': return { tt: `Lead captured${sourceName ? ` from ${sourceName}` : ''}`, td: a.note || 'Lead created' };
     // FB-2026-055 — was "Stage moved → Hot" / "From New Enquiry" on two lines, and empty on a

@@ -53,6 +53,14 @@ describe('FB-2026-055 — an activity row says WHAT changed, from what to what',
       .toBe('Stage: New Enquiry → Meeting');
   });
 
+  it('the convert path writes a stage row as { stage_id, stage } — it reads properly too', () => {
+    // found on the live rows: "Won — converted to student (TL-VP093)" carried {stage:"Enrolled"}
+    const a = act({ type: 'stage_change', note: 'Won — converted to student (TL-VP093)', to_value: { stage_id: 195, stage: 'Enrolled' } });
+    const { tt, td } = activityTitle(a as any);
+    expect(tt).toBe('Stage: — → Enrolled');
+    expect(td).toContain('converted to student');
+  });
+
   it("the counsellor's own remark on a disposition is kept under it", () => {
     const a = act({ type: 'disposition', note: 'Will call back after 6', to_value: { call_disposition_id: 11, name: 'Connected' } });
     const { tt, td } = activityTitle(a as any);

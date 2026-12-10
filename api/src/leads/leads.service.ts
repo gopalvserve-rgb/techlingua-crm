@@ -517,18 +517,18 @@ export class LeadsService {
       // AND that the value really is digits — so no other kind of row can ever reach a
       // ::bigint cast, whatever its JSON happens to hold.
       `SELECT a.id, a.type, a.from_value, a.to_value, a.note, a.occurred_at, a.actor_name,
-              COALESCE(a.to_value->>'name', cdt.name, stt.name, mst.name)   AS to_name,
-              COALESCE(a.from_value->>'name', cdf.name, stf.name, msf.name) AS from_name
+              COALESCE(a.to_value->>'name', a.to_value->>'stage', cdt.name, stt.name, mst.name)     AS to_name,
+              COALESCE(a.from_value->>'name', a.from_value->>'stage', cdf.name, stf.name, msf.name) AS from_name
          FROM (
            SELECT la.*,
                   CASE WHEN la.type = 'disposition' AND la.to_value->>'call_disposition_id' ~ '^[0-9]+$'
                        THEN (la.to_value->>'call_disposition_id')::bigint END AS to_cd_id,
                   CASE WHEN la.type = 'disposition' AND la.from_value->>'call_disposition_id' ~ '^[0-9]+$'
                        THEN (la.from_value->>'call_disposition_id')::bigint END AS from_cd_id,
-                  CASE WHEN la.type = 'stage_change' AND la.to_value->>'id' ~ '^[0-9]+$'
-                       THEN (la.to_value->>'id')::bigint END AS to_stage_id,
-                  CASE WHEN la.type = 'stage_change' AND la.from_value->>'id' ~ '^[0-9]+$'
-                       THEN (la.from_value->>'id')::bigint END AS from_stage_id,
+                  CASE WHEN la.type = 'stage_change' AND COALESCE(la.to_value->>'id', la.to_value->>'stage_id') ~ '^[0-9]+$'
+                       THEN COALESCE(la.to_value->>'id', la.to_value->>'stage_id')::bigint END AS to_stage_id,
+                  CASE WHEN la.type = 'stage_change' AND COALESCE(la.from_value->>'id', la.from_value->>'stage_id') ~ '^[0-9]+$'
+                       THEN COALESCE(la.from_value->>'id', la.from_value->>'stage_id')::bigint END AS from_stage_id,
                   CASE WHEN la.type = 'status_change' AND la.to_value->>'id' ~ '^[0-9]+$'
                        THEN (la.to_value->>'id')::bigint END AS to_status_id,
                   CASE WHEN la.type = 'status_change' AND la.from_value->>'id' ~ '^[0-9]+$'
