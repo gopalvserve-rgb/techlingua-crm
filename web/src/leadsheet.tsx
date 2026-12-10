@@ -18,15 +18,76 @@ import { ConvertStudentModal } from './convertstudent';
 import { toast, useRef_, Named, selectableUsers } from './refdata';
 
 interface Stage { id: number; name: string; sort_order: number; stage_type: string }
-interface Activity { id: number; type: string; from_value: any; to_value: any; note: string | null; occurred_at: string; actor_name: string | null }
+interface Activity {
+  id: number; type: string; from_value: any; to_value: any; note: string | null;
+  occurred_at: string; actor_name: string | null;
+  // FB-2026-055 — the server resolves the NAME behind a row that stored only an id
+  // (a disposition, and the stage moves the Start Calling queue writes).
+  to_name?: string | null; from_name?: string | null;
+}
 
 const fmtDT = (s?: string | null) => (s ? new Date(s).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 
+/**
+ * FB-2026-055 (client, 8 Dec 2026) — "there is no clarity in this activity … 'Dispositions are
+ * logged' — what are the dispositions? … Dispositions are not connected to connected. What has
+ * he done? Only then we will know, otherwise any user will keep changing anything and nobody
+ * knows what is going on here … From new, status in progress from new — this is where it should
+ * come … All the activities that are being logged should be clear: it should be mentioned WHAT
+ * activities have happened."
+ *
+ * So every row that is a CHANGE now names the field and both values — "Status: New → In
+ * Progress", "Stage: New Enquiry → Meeting", "Call disposition: — → Connected" — and the
+ * "Lead details updated" row lists each field it touched with its before and after instead of
+ * a row of column names. The names come off the row (the server resolves an id-only row).
+ */
+const changeLine = (field: string, from?: string | null, to?: string | null) =>
+  `${field}: ${from && from !== '' ? from : '—'} → ${to && to !== '' ? to : '—'}`;
+
+/** The lead's own columns in the client's words, for the field_change row. */
+const FIELD_LABELS: Record<string, string> = {
+  full_name: 'Name', phone: 'Phone', whatsapp_phone: 'WhatsApp', alt_phone: 'Alt. mobile',
+  email: 'Email', course_id: 'Course interest', course_text: 'Course (as received)',
+  budget_id: 'Budget', source_id: 'Source', temperature: 'Temperature', priority: 'Priority',
+  next_follow_up_at: 'Next follow-up', tag_ids: 'Tag', score: 'Score', team_id: 'Team',
+  city_id: 'City', state_id: 'State', occupation: 'Occupation', qualification: 'Qualification',
+  dob: 'Date of birth', gender: 'Gender', address: 'Address', pincode: 'Pincode',
+  notes: 'Notes', lost_reason: 'Lost reason', paused: 'Paused',
+};
+const fieldLabel = (k: string) => FIELD_LABELS[k] ?? k.replace(/_id$/, '').replace(/_/g, ' ');
+
+const ISO_DT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+/** A value as the client would read it: a date as a date, a blank as a dash, a list as a count. */
+export function fieldValueText(v: unknown): string {
+  if (v == null || v === '') return '—';
+  if (typeof v === 'boolean') return v ? 'Yes' : 'No';
+  if (Array.isArray(v)) return v.length ? `${v.length} selected` : 'none';
+  const s = String(v);
+  if (ISO_DT.test(s)) return fmtDT(s);
+  return s;
+}
+
+/** One "Field: before → after" per field the save touched (`{ key: { from, to } }`). */
+export function fieldChangeLines(to: unknown): string[] {
+  const obj = (to ?? {}) as Record<string, any>;
+  return Object.keys(obj).map((k) => {
+    const v = obj[k];
+    return v && typeof v === 'object' && ('from' in v || 'to' in v)
+      ? changeLine(fieldLabel(k), fieldValueText(v.from), fieldValueText(v.to))
+      : `${fieldLabel(k)}: ${fieldValueText(v)}`;
+  });
+}
+
 export function activityTitle(a: Activity, sourceName?: string): { tt: string; td: string } {
+  // the name the row carries, else the one the server resolved from its id
+  const toName = (a.to_value?.name ?? a.to_name ?? null) as string | null;
+  const fromName = (a.from_value?.name ?? a.from_name ?? null) as string | null;
   switch (a.type) {
     case 'create': return { tt: `Lead captured${sourceName ? ` from ${sourceName}` : ''}`, td: a.note || 'Lead created' };
-    case 'stage_change': return { tt: `Stage moved → ${a.to_value?.name ?? ''}`, td: a.from_value?.name ? `From ${a.from_value.name}` : 'Stage updated' };
-    case 'status_change': return { tt: `Status → ${a.to_value?.name ?? ''}`, td: a.from_value?.name ? `From ${a.from_value.name}` : 'Status updated' };
+    // FB-2026-055 — was "Stage moved → Hot" / "From New Enquiry" on two lines, and empty on a
+    // row the Start Calling queue wrote (ids only). One line, both ends named.
+    case 'stage_change': return { tt: changeLine('Stage', fromName, toName), td: a.note || 'Stage changed' };
+    case 'status_change': return { tt: changeLine('Status', fromName, toName), td: a.note || 'Status changed' };
     /**
      * FB-2026-027 — "the lead counsellor changes, but there is no history in the activities …
      * Lead counsellor changed by Md Alam — what did he change? WHICH counsellor? the whole
@@ -53,14 +114,25 @@ export function activityTitle(a: Activity, sourceName?: string): { tt: string; t
       return { tt: a.to_value?.action === 'completed' ? `${noun} completed` : a.to_value?.action === 'scheduled' ? `${noun} scheduled · ${fmtDT(a.to_value?.scheduled_at)}` : `${noun} updated`, td: a.note || '' };
     }
     case 'note': return { tt: a.note || 'Note', td: 'Note added' };
-    case 'field_change': return { tt: 'Lead details updated', td: Object.keys(a.to_value || {}).join(', ') };
-    // Start Calling (§4.1): the outcome an agent logged while working a handed-out batch
-    case 'disposition': return {
-      tt: a.note ? `Call outcome — ${a.note}` : 'Call outcome logged',
-      td: a.to_value?.handout_id
+    // FB-2026-055 — this used to print the raw column names ("next_follow_up_at, priority").
+    case 'field_change': {
+      const lines = fieldChangeLines(a.to_value);
+      return { tt: lines.length ? lines.join(' · ') : 'Lead details updated', td: a.note || 'Lead details updated' };
+    }
+    // Start Calling (§4.1): the outcome an agent logged while working a handed-out batch.
+    // FB-2026-055 — "Dispositions are logged. What are the dispositions?": the row named
+    // nothing, because it stored only the disposition's id. It names it now, and says what it
+    // replaced; the client's own remark stays underneath it.
+    case 'disposition': {
+      const batch = a.to_value?.handout_id
         ? `Start Calling batch #${a.to_value.handout_id}${a.to_value.position ? ` · lead ${a.to_value.position}` : ''}`
-        : 'Disposition logged',
-    };
+        : null;
+      const tt = toName || fromName
+        ? changeLine('Call disposition', fromName, toName)
+        : (a.note ? `Call outcome — ${a.note}` : 'Call outcome logged');
+      const td = [a.note && toName ? a.note : null, batch].filter(Boolean).join(' · ');
+      return { tt, td: td || 'Call outcome' };
+    }
     case 'merge': return {
       tt: a.to_value?.reopened ? 'Duplicate merged & lead re-opened' : 'Duplicate merged',
       td: a.note || `Merged from ${a.to_value?.channel ?? 'another lead'}`,

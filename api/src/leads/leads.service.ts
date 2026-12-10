@@ -497,11 +497,53 @@ export class LeadsService {
     return { ...lead, stages, activities, follow_ups: followUps, red_flags: redFlags, tags };
   }
 
+  /**
+   * FB-2026-055 (client, 8 Dec 2026) — "there is no clarity in this activity … 'Dispositions are
+   * logged' — what are the dispositions? … Dispositions are not connected to connected. What has
+   * he done? Only then we will know, otherwise any user will keep changing anything and nobody
+   * knows what is going on here."
+   *
+   * A 'disposition' row only ever stored `{ call_disposition_id }`, so the timeline had an id it
+   * could not print and fell back to the words he read out. The name is written onto the row
+   * from now on (see logCallDisposition) AND resolved here for every row already in the table,
+   * so the history he is looking at reads properly too — no backfill, no data rewritten.
+   */
   activities(leadId: number) {
     return this.db.query(
-      `SELECT a.id, a.type, a.from_value, a.to_value, a.note, a.occurred_at, a.actor_name
-         FROM lead_activity a
-        WHERE a.lead_id = $1 ORDER BY a.occurred_at DESC, a.id DESC LIMIT 200`,
+      // `to_name` / `from_name` are the NAMES behind the row, whatever wrote it: the name the
+      // row carries itself, else the master row its id points at. The Start Calling queue
+      // writes its stage moves as bare ids too, which is the other half of what he read out.
+      // The ids are pulled out in the inner SELECT, behind a CASE that checks the row's type
+      // AND that the value really is digits — so no other kind of row can ever reach a
+      // ::bigint cast, whatever its JSON happens to hold.
+      `SELECT a.id, a.type, a.from_value, a.to_value, a.note, a.occurred_at, a.actor_name,
+              COALESCE(a.to_value->>'name', cdt.name, stt.name, mst.name)   AS to_name,
+              COALESCE(a.from_value->>'name', cdf.name, stf.name, msf.name) AS from_name
+         FROM (
+           SELECT la.*,
+                  CASE WHEN la.type = 'disposition' AND la.to_value->>'call_disposition_id' ~ '^[0-9]+$'
+                       THEN (la.to_value->>'call_disposition_id')::bigint END AS to_cd_id,
+                  CASE WHEN la.type = 'disposition' AND la.from_value->>'call_disposition_id' ~ '^[0-9]+$'
+                       THEN (la.from_value->>'call_disposition_id')::bigint END AS from_cd_id,
+                  CASE WHEN la.type = 'stage_change' AND la.to_value->>'id' ~ '^[0-9]+$'
+                       THEN (la.to_value->>'id')::bigint END AS to_stage_id,
+                  CASE WHEN la.type = 'stage_change' AND la.from_value->>'id' ~ '^[0-9]+$'
+                       THEN (la.from_value->>'id')::bigint END AS from_stage_id,
+                  CASE WHEN la.type = 'status_change' AND la.to_value->>'id' ~ '^[0-9]+$'
+                       THEN (la.to_value->>'id')::bigint END AS to_status_id,
+                  CASE WHEN la.type = 'status_change' AND la.from_value->>'id' ~ '^[0-9]+$'
+                       THEN (la.from_value->>'id')::bigint END AS from_status_id
+             FROM lead_activity la
+            WHERE la.lead_id = $1
+            ORDER BY la.occurred_at DESC, la.id DESC LIMIT 200
+         ) a
+         LEFT JOIN m_call_disposition cdt ON cdt.id = a.to_cd_id
+         LEFT JOIN m_call_disposition cdf ON cdf.id = a.from_cd_id
+         LEFT JOIN pipeline_stage     stt ON stt.id = a.to_stage_id
+         LEFT JOIN pipeline_stage     stf ON stf.id = a.from_stage_id
+         LEFT JOIN m_status           mst ON mst.id = a.to_status_id
+         LEFT JOIN m_status           msf ON msf.id = a.from_status_id
+        ORDER BY a.occurred_at DESC, a.id DESC`,
       [leadId],
     );
   }
@@ -1573,15 +1615,21 @@ export class LeadsService {
    * the outcome shows on the timeline. `lead.update` gated + record-scoped by the controller.
    */
   async logCallDisposition(id: number, dto: { call_disposition_id?: number | null; note?: string | null }, userId: number) {
-    const lead = await this.db.one<{ org_id: string; branch_id: string }>(
-      `SELECT org_id, branch_id FROM lead WHERE id = $1 AND deleted_at IS NULL`, [id]);
+    // FB-2026-055 — the lead's CURRENT disposition is read first, so the activity row can say
+    // what it changed FROM as well as what it changed to.
+    const lead = await this.db.one<{ org_id: string; branch_id: string; last_call_disposition_id: string | null; from_name: string | null }>(
+      `SELECT l.org_id, l.branch_id, l.last_call_disposition_id, cd.name AS from_name
+         FROM lead l LEFT JOIN m_call_disposition cd ON cd.id = l.last_call_disposition_id
+        WHERE l.id = $1 AND l.deleted_at IS NULL`, [id]);
     if (!lead) throw new NotFoundException('lead not found');
     const cdId = dto?.call_disposition_id != null ? Number(dto.call_disposition_id) : null;
+    let cdName: string | null = null;
     if (cdId != null) {
       if (!Number.isInteger(cdId) || cdId <= 0) throw new BadRequestException('invalid call disposition');
-      const d = await this.db.one(
-        `SELECT id FROM m_call_disposition WHERE id = $1 AND is_active AND deleted_at IS NULL`, [cdId]);
+      const d = await this.db.one<{ id: string; name: string }>(
+        `SELECT id, name FROM m_call_disposition WHERE id = $1 AND is_active AND deleted_at IS NULL`, [cdId]);
       if (!d) throw new BadRequestException('unknown call disposition');
+      cdName = d.name ?? null;
     }
     await this.db.tx(async (c) => {
       await c.query(
@@ -1589,10 +1637,15 @@ export class LeadsService {
                          last_activity_at = now(), updated_at = now()
           WHERE id = $1`, [id, cdId]);
       await c.query(
-        `INSERT INTO lead_activity (lead_id, org_id, branch_id, actor_id, type, to_value, note)
-         VALUES ($1,$2,$3,$4,'disposition',$5,$6)`,
+        // FB-2026-055 — `name` rides along with the id (the id alone was unprintable), and
+        // from_value says which disposition it replaced.
+        `INSERT INTO lead_activity (lead_id, org_id, branch_id, actor_id, type, from_value, to_value, note)
+         VALUES ($1,$2,$3,$4,'disposition',$5,$6,$7)`,
         [id, Number(lead.org_id), Number(lead.branch_id), userId,
-          JSON.stringify({ call_disposition_id: cdId }), dto?.note?.trim() ? dto.note.trim() : null]);
+          lead.last_call_disposition_id == null ? null
+            : JSON.stringify({ call_disposition_id: Number(lead.last_call_disposition_id), id: Number(lead.last_call_disposition_id), name: lead.from_name }),
+          JSON.stringify({ call_disposition_id: cdId, id: cdId, name: cdName }),
+          dto?.note?.trim() ? dto.note.trim() : null]);
     });
     return this.get(id);
   }

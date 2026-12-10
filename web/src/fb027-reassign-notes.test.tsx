@@ -76,9 +76,9 @@ describe('FB-2026-027 (b) — the Activities row says WHICH counsellor, from who
     expect(td).toBe('Reassigned');
   });
 
-  it('the other activity kinds are untouched', () => {
+  it('the other activity kinds still render (FB-2026-055 gave the change rows one clear line)', () => {
     expect(activityTitle(act0({ type: 'stage_change', to_value: { name: 'Hot' }, from_value: { name: 'New Enquiry' } }) as any))
-      .toEqual({ tt: 'Stage moved → Hot', td: 'From New Enquiry' });
+      .toEqual({ tt: 'Stage: New Enquiry → Hot', td: 'Stage changed' });
     expect(activityTitle(act0({ type: 'note', note: 'Called, no answer' }) as any))
       .toEqual({ tt: 'Called, no answer', td: 'Note added' });
   });
