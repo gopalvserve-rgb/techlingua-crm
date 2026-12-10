@@ -63,12 +63,14 @@ describe('read paths render the stored snapshot, not a live user join', () => {
 
   it('lead_activity timeline selects a.actor_name and does not live-join "user" for it', () => {
     const src = read('../leads/leads.service.ts');
-    const idx = src.indexOf('FROM lead_activity a');
-    expect(idx).toBeGreaterThan(-1);
-    // the activities() timeline read must select the stored snapshot column
-    expect(src).toMatch(/a\.occurred_at, a\.actor_name\s*\n\s*FROM lead_activity a/);
-    // and must not resolve the actor label via a live user join in that read
-    expect(src).not.toMatch(/FROM lead_activity a LEFT JOIN "user" u ON u\.id = a\.actor_id/);
+    expect(src).toMatch(/FROM lead_activity\b/);
+    // The activities() read must select the stored snapshot column. FB-2026-055 wrapped the
+    // table in an inner SELECT (pulling the ids a row points at out of its JSON behind a
+    // type-and-digits CASE), so what is checked here is the INVARIANT, not the layout.
+    expect(src).toMatch(/a\.occurred_at, a\.actor_name/);
+    // and the actor label is never resolved through a live user join on this read
+    expect(src).not.toMatch(/FROM lead_activity (a|la)[\s\S]{0,240}JOIN "user"/);
+    expect(src).not.toMatch(/u\.name AS actor_name/);
   });
 });
 
