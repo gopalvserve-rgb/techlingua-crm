@@ -101,6 +101,7 @@ import { AiIntelligence, DashAiInsights } from './ai';
 import { TrainingVideosScreen, ReleaseNotesScreen } from './supportextras';
 import { FeedbackPage } from './feedback';
 import { stageBadgeClass, statusBadgeClass } from './stagecolors';
+import { StageRowCell, StatusRowCell, DispositionRowCell, FollowUpRowCell, type RowWork } from './leadrowwork';
 import { FranchisesScreen, RoyaltyPlansScreen, FranchiseDashboardScreen, RoyaltyStatementScreen,
   RoyaltyInvoicesScreen, OutstandingRoyaltiesScreen, AgreementsScreen, FranchiseOnboardingScreen, TerritoryScreen, FranchiseReportsScreen,
   FranchiseTargetsScreen, FranchiseComplianceScreen, FranchisePartnerPortalScreen } from './franchise';
@@ -233,7 +234,11 @@ function PrioSelect({ id, value, onChanged, disabled }: { id: number; value?: st
 }
 
 function leadRow(l: any, openLead?: (id: number, mode?: 'view' | 'edit', tab?: 'notes') => void, openNotes?: (id: number) => void,
-  onFlag?: (l: any) => void, onWaCloud?: (l: any) => void): Cell[] {
+  onFlag?: (l: any) => void, onWaCloud?: (l: any) => void,
+  // FB-2026-057 — when the screen hands down its refdata, the stage / status / last call
+  // disposition / next follow-up cells become the controls themselves, so a counsellor works
+  // the lead from the row instead of opening it four times.
+  work?: RowWork): Cell[] {
   const overdue = l.next_follow_up_at && new Date(l.next_follow_up_at) < new Date();
   const calls = Number(l.call_count ?? 0);
   return [
@@ -288,12 +293,23 @@ function leadRow(l: any, openLead?: (id: number, mode?: 'view' | 'edit', tab?: '
     l.owner_name || 'Unassigned',
     // FB-2026-052 (client, 7 Dec 2026) — a real colour SCHEME: every working stage used to be
     // the one colour and every status grey, so a new enquiry looked like a converted admission.
-    { b: [l.stage_name || '—', stageBadgeClass(l.stage_name, l.stage_type)] },
+    // FB-2026-057 — "select the stage from here … change the status from here": editable in
+    // place when the screen passes its refdata, a plain badge everywhere else. Sorting still
+    // keys off the name, so the column sorts exactly as it did.
+    work
+      ? ({ node: <StageRowCell lead={l} work={work} />, sort: String(l.stage_name ?? '') } as Cell)
+      : { b: [l.stage_name || '—', stageBadgeClass(l.stage_name, l.stage_type)] },
     // dev/84 item 9 — Lead Status (status master value) column, sortable + exported (names).
-    { b: [l.status_name || '—', statusBadgeClass(l.status_name)] },
+    work
+      ? ({ node: <StatusRowCell lead={l} work={work} />, sort: String(l.status_name ?? '') } as Cell)
+      : { b: [l.status_name || '—', statusBadgeClass(l.status_name)] },
     // Calling CRM (dev/139) — Last Call Disposition (m_call_disposition), toggled via the column chooser.
-    (l.last_call_disposition_name ? ({ b: [l.last_call_disposition_name, 'b-cyan'] } as Cell) : ('—' as Cell)),
-    { node: <span className="mono sub" style={overdue ? { color: 'var(--danger)' } : undefined}>{fmtDT(l.next_follow_up_at)}</span> },
+    work
+      ? ({ node: <DispositionRowCell lead={l} work={work} />, sort: String(l.last_call_disposition_name ?? '') } as Cell)
+      : (l.last_call_disposition_name ? ({ b: [l.last_call_disposition_name, 'b-cyan'] } as Cell) : ('—' as Cell)),
+    work
+      ? ({ node: <FollowUpRowCell lead={l} work={work} overdue={!!overdue} />, sort: String(l.next_follow_up_at ?? '') } as Cell)
+      : { node: <span className="mono sub" style={overdue ? { color: 'var(--danger)' } : undefined}>{fmtDT(l.next_follow_up_at)}</span> },
     // dev/84 item 9 — Lead creation date (DD-MM-YYYY IST), sortable (Newest/Oldest) + exported.
     { node: <span className="mono sub">{fmtDateTimeIST(l.created_at)}</span> },
   ];
@@ -1729,6 +1745,17 @@ function LeadsAll() {
   };
   const rows = data.data?.rows ?? [];
 
+  // FB-2026-057 (client, 8 Dec 2026) — "change four things: stage, status, next follow-up and
+  // last call disposition … we don't need to go into details again and again". The row's own
+  // controls, saving through PATCH /leads/:id/work-fields like the lead sheet does, so a
+  // counsellor needs nothing more than the right to SEE the lead.
+  const rowWork: RowWork = {
+    stages: (ref.stages ?? []) as any[],
+    statuses: (ref.statuses ?? []) as any[],
+    dispositions: (ref.callDispositions ?? []) as any[],
+    onChanged: () => { data.reload(); },
+  };
+
   // Bulk actions (Jul 2026) — multi-select in the Classic list + a bulk-action toolbar.
   const canTransfer = can('lead.transfer');
   const canAssign = can('lead.assign');
@@ -1988,7 +2015,9 @@ function LeadsAll() {
           rows={rows.map((l) => [...leadRow(l, openLead, openNotes,
             canFlag ? (x) => setFlagLead({ id: Number(x.id), name: x.full_name, flagged: !!x.is_red_flagged }) : undefined,
             // FB-2026-006 (c) — WhatsApp Cloud API chat, next to WhatsApp Web
-            can('message.read') ? (x) => go('engage', 'inbox', { phone: String(x.whatsapp_phone || x.phone || '') }) : undefined), rowActions({
+            can('message.read') ? (x) => go('engage', 'inbox', { phone: String(x.whatsapp_phone || x.phone || '') }) : undefined,
+            // FB-2026-057 — the four working fields, editable on the row itself
+            rowWork), rowActions({
             onView: () => openLead(Number(l.id), 'view'),
             onEdit: canEditLead ? () => openLead(Number(l.id), 'edit') : undefined,
             onDelete: canDeleteLead ? () => del.openDelete(Number(l.id), l.full_name) : undefined,
