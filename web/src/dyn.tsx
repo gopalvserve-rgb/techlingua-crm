@@ -5400,7 +5400,7 @@ function StudentDashboard() {
 
 /** STUDENT MANAGEMENT — the real students directory (the Phase-2 shell, made live). */
 function StudentsList() {
-  const { refreshTick, bump, search } = useScreen();
+  const { refreshTick, bump, search, go } = useScreen();
   const { can } = useAuth();
   const ref = useRef_();
   const { scope: gScope, params: gsp, key: scopeKey } = useScope();
@@ -5504,7 +5504,18 @@ function StudentsList() {
         onRowClick={(i) => setView(rows[i])}
         rows={rows.map((st) => [
           { node: <div><b className="nm">{st.full_name}</b><div className="sub mono" data-testid={`stu-row-id-${st.id}`}>{st.customer_no ?? st.student_no ?? '—'}</div></div> } as Cell,
-          { mono: st.phone ?? '—' } as Cell,
+          // FB-2026-058 (client, 8 Dec 2026) — "the call option, the copy option, the WhatsApp
+          // option and the WhatsApp cloud option … these four options are here [on a lead].
+          // In ERP it should be here … where you feel that the number is below." The very same
+          // control the lead row uses, so there is one of these in the app, not two.
+          { node: (
+            <div className="phone-acts">
+              <span className="mono">{st.phone ?? '—'}</span>
+              <ContactQuickActions phone={st.phone} whatsapp={st.whatsapp_phone}
+                onWaCloud={can('message.read')
+                  ? () => go('engage', 'inbox', { phone: String(st.whatsapp_phone || st.phone || '') })
+                  : undefined} />
+            </div>), sort: String(st.phone ?? '') } as Cell,
           // Item 7 (client feedback): show the CONVERTED course(s) — every enrolment course
           // (single OR multiple, across verticals) — not the stale lead course. `courses` is the
           // comma-joined names from the API; fall back to the legacy single course_name.
@@ -6068,6 +6079,10 @@ export const RECEIPT_COL_LABELS = ['Receipt', 'Roll Number', 'Enrolment No', 'Br
 export function StudentDetailModal({ student, onClose, onChanged, onEdit, initialTab }: { student: any; onClose: () => void; onChanged: () => void; onEdit?: (s: any) => void; initialTab?: string }) {
   const { can } = useAuth();
   const canEdit = can('student.update');
+  // FB-2026-058 — the WhatsApp Cloud action needs to navigate to the Live Chat inbox. The
+  // profile is opened from several screens (and from bare unit tests with no Shell around it),
+  // so the screen context is read optionally: no Shell, no Cloud button, nothing breaks.
+  const screenCtx = useContext(ScreenCtx);
   // dev/109 — column-visibility state for the two profile lists (persisted per user, per list).
   const enrolCols = useColumnVisibility('student-course-enrollment', ENROL_COL_LABELS);
   const receiptCols = useColumnVisibility('student-fee-receipts', RECEIPT_COL_LABELS);
@@ -6372,7 +6387,14 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
       {tab === 'contact' && (
         <Section title="Contact">
           <KV rows={[
-            ['Primary Mobile', <span className="mono">{dash(full.phone)}</span>],
+            // FB-2026-058 — the same four quick actions, beside the number on the profile too
+            ['Primary Mobile', <span className="phone-acts" data-testid="stu-phone-acts">
+              <span className="mono">{dash(full.phone)}</span>
+              <ContactQuickActions phone={full.phone} whatsapp={full.whatsapp_phone}
+                onWaCloud={screenCtx != null && can('message.read')
+                  ? () => screenCtx.go('engage', 'inbox', { phone: String(full.whatsapp_phone || full.phone || '') })
+                  : undefined} />
+            </span>],
             ['WhatsApp', <span className="mono">{dash(full.whatsapp_phone)}</span>],
             ['Alternate Mobile', <span className="mono">{dash(full.alt_phone)}</span>],
             ['Email', dash(full.email)],

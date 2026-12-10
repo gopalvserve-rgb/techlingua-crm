@@ -411,7 +411,10 @@ export class StudentService {
     params.push(Math.min(Number(f.limit ?? 300), 1000));
 
     return this.db.query<any>(
-      `SELECT s.id, s.student_no, s.customer_no, s.enrollment_no, s.full_name, s.phone, s.email, s.status,
+      // FB-2026-058 — the row's quick actions (call / copy / WhatsApp / WhatsApp Cloud) need the
+      // student's WhatsApp number, exactly as the lead row has it.
+      `SELECT s.id, s.student_no, s.customer_no, s.enrollment_no, s.full_name, s.phone,
+              s.whatsapp_phone, s.email, s.status,
               sd.label AS status_label, sd.lms_access, s.status_changed_at,
               s.branch_id, s.vertical_id, s.course_id, s.batch_id, s.owner_id,
               s.enrolment_id, s.created_at, s.lead_id,
