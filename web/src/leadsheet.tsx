@@ -450,10 +450,20 @@ export function LeadSheet({ leadId: openLeadId, mode: initialMode = 'view', init
           {/* dev/142 — Note is a header quick-action alongside Call/Copy/WhatsApp; opens the Notes tab (edit mode surfaces the add-note input). */}
           {/* client 10 Nov 2026 — Note no longer switches the whole lead into edit mode. */}
           <button className="qa" onClick={() => { setTab('notes'); setTimeout(() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30); }}><Ic k="note" />Note</button>
-          {/* UAT-R3 #23 — reassign the lead's owner to another (active, in-scope) user. */}
-          {editing && can('lead.assign') && <button className="qa" onClick={() => setReassign(true)}><Ic k="users" />Reassign</button>}
+          {/* UAT-R3 #23 — reassign the lead's owner to another (active, in-scope) user.
+            * FB-2026-056 — "if any counsellor wants to reassign the lead to another user, he is
+            * not able to do it … until he gives permission [update] … if he updates, then he will
+            * edit the ENTIRE lead". The permission already existed and he had already TICKED it:
+            * the live Counsellor role holds lead.assign + lead.transfer and NOT lead.update. The
+            * button was simply gated on `editing`, and the only way into edit mode is the Edit
+            * button, which needs `lead.update` — so Reassign/Transfer were unreachable for exactly
+            * the role they are meant for. Both now show on their OWN permission, in view mode too;
+            * the endpoints behind them are already gated on lead.assign / lead.transfer, so this
+            * grants nothing new — it just stops hiding a button from the person allowed to use it.
+            */}
+          {can('lead.assign') && <button className="qa" onClick={() => setReassign(true)}><Ic k="users" />Reassign</button>}
           {/* Jul 2026 — transfer the lead to another Branch / Vertical / Campaign (re-parents its path). */}
-          {editing && can('lead.transfer') && <button className="qa" onClick={() => setTransfer(true)}><Ic k="swap" />Transfer</button>}
+          {can('lead.transfer') && <button className="qa" onClick={() => setTransfer(true)}><Ic k="swap" />Transfer</button>}
           {/* Aug 2026 — RED FLAG: type a remark; records a red-flag entry + timeline + flag state. */}
           {canFlag && <button className="qa" onClick={() => setRedFlag(true)}
             style={lead.is_red_flagged ? { color: 'var(--red)' } : undefined}>
