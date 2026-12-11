@@ -10,7 +10,7 @@
  *  · PublicAdmissionForm — the login-free self-serve form a prospective student fills; it POSTs
  *    to the public keyed endpoint and lands a PENDING admission.
  */
-import { useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { api, putToStorage } from './api';
 import { useAuth } from './auth';
 import { Ic } from './icons';
@@ -20,7 +20,7 @@ import { MasterQuickAdd } from './forms';
 import { rowActions, ConfirmModal, DetailModal, Section, KV } from './rowactions';
 import { DateRange } from './daterange';
 import { useScope } from './scope';
-import { FilterMulti } from './dyn';
+import { FilterMulti, ScreenCtx } from './dyn';
 import { DOC_ACCEPT, DOC_MAX_FILES, SINGLE_DOCS, docError, fileToDoc, DocumentList } from './documents';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { EnrolmentModal } from './sprint5';
@@ -247,6 +247,7 @@ function AdmissionEdit({ a, rd, onClose, onSaved }: { a: any; rd: any; onClose: 
 
 function EnrolmentsTab({ origin, showOrigin }: { origin?: 'direct'; showOrigin?: boolean }) {
   const ref = useRef_();
+  const { can } = useAuth();
   const { scope: gScope } = useScope();
   const trainersQ = useFetch<any[]>('/users?role=Trainer', []);
   const [fB, setFB] = useState<number[]>(gScope.branches);
@@ -278,7 +279,19 @@ function EnrolmentsTab({ origin, showOrigin }: { origin?: 'direct'; showOrigin?:
     (!fOwner.length || fOwner.includes(Number(e.counsellor_id))) &&
     (!fPay.length || fPay.includes(String(e.payment_status))));
   // client 4 Sep — the same enrolment columns, colours and actions as Sale Closure / Fee Management
-  const cols = enrolmentColumns({ showBranch: true, showOwner: true, showOrigin });
+  // FB-2026-065 — plus the student's number and its four quick actions on THIS screen (the client
+  // searches for a student from here: "if I want to see the data of Shane Ali from ERP, how will
+  // I see?"). The Cloud API chat needs the Shell to navigate to Live Chat; read the screen context
+  // optionally so the tab still renders with no Shell around it (bare unit tests), exactly as
+  // FB-2026-058 does on the student profile.
+  const screenCtx = useContext(ScreenCtx);
+  const colOpts = {
+    showBranch: true, showOwner: true, showOrigin, showPhone: true,
+    onWaCloud: screenCtx != null && can('message.read')
+      ? (phone: string) => screenCtx.go('engage', 'inbox', { phone })
+      : undefined,
+  };
+  const cols = enrolmentColumns(colOpts);
   return (
     <>
       <FeeCards range={range} origin={origin} tick={tick} />
@@ -303,7 +316,7 @@ function EnrolmentsTab({ origin, showOrigin }: { origin?: 'direct'; showOrigin?:
         cols={cols}
         empty={showOrigin ? 'No enrolments yet.' : 'No direct enrolments yet — convert a lead or enrol from Student Management.'}
         rows={rows.map((e: any) => enrolmentCells(e, {
-          showBranch: true, showOwner: true, showOrigin,
+          ...colOpts,
           actions: <EnrolmentActions e={e} onChanged={after} />,
         }))} />
     </>

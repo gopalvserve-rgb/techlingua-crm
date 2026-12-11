@@ -232,6 +232,10 @@ export class EnrolmentService implements OnApplicationBootstrap {
               e.created_at, e.lead_id, e.quotation_id, e.course_id, e.course_type, e.training_mode, e.student_profile_id, e.branch_id, e.vertical_id,
               EXISTS (SELECT 1 FROM admission a WHERE a.student_id = e.student_profile_id AND a.deleted_at IS NULL) AS from_admission,
               COALESCE(l.full_name, sp.full_name) AS lead_name, COALESCE(l.phone, sp.phone) AS lead_phone,
+              -- FB-2026-065 — the Admissions & Enrolment row shows the number with the same four
+              -- quick actions as a lead/student row, so it needs the WhatsApp number too (the
+              -- student's own first, then the lead's; the actions fall back to the mobile).
+              COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS lead_whatsapp,
               c.name AS course_name, b.name AS branch_name, v.name AS vertical_name,
               e.counsellor_id, u.name AS counsellor_name, q.quote_no,
               e.batch_id, bt.name AS batch_name, bt.trainer_id, tr.name AS trainer_name,

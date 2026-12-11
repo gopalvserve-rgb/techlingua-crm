@@ -32,6 +32,7 @@ import { CollectModal } from './sprint5';
 import { EnrolmentFeeSetupModal, FeeConfigFields, ViewEnrolmentModal, feePlanBody, useFeeConfig } from './dyn';
 import { PlanDetailModal } from './paymentplans';
 import { askText } from './askdialog';
+import { ContactQuickActions } from './contactactions';
 
 const dmy = (v?: unknown) => (v ? new Date(String(v)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', bank_transfer: 'Bank transfer', neft: 'NEFT', online: 'Online' };
@@ -98,10 +99,26 @@ export function FeeCards({ range, origin, tick, onPending }: {
 
 /* ---------------------------------------------------------- shared columns */
 
-export interface EnrolmentColOpts { showOrigin?: boolean; showOwner?: boolean; showBranch?: boolean }
+export interface EnrolmentColOpts {
+  showOrigin?: boolean; showOwner?: boolean; showBranch?: boolean;
+  /**
+   * FB-2026-065 (client, 10 Dec 2026) — "like this student management: student name, his ID and
+   * phone number comes, because it is easy to search … in admission and enrolment, display the
+   * phone number after the name. Only then it will give the option of call, WhatsApp, number
+   * copy … if I want to see the data of Shane Ali from ERP, how will I see?"  A Phone column of
+   * its own, carrying the SAME four quick actions as the lead and student rows
+   * (web/src/contactactions.tsx — FB-2026-006 c / FB-2026-058), not a third copy of them.
+   * Off by default so Sale Closure / Fee Management keep the columns they have today.
+   */
+  showPhone?: boolean;
+  /** Opens Live Chat for this number (the CRM's Cloud API number). Omitted = no Cloud button. */
+  onWaCloud?: (phone: string) => void;
+}
 
 export function enrolmentColumns(o: EnrolmentColOpts = {}): string[] {
-  return ['Enrolment ID', 'Student', 'Course', 'Level(s)', 'Batch',
+  return ['Enrolment ID', 'Student',
+    ...(o.showPhone ? ['Phone & Actions'] : []),
+    'Course', 'Level(s)', 'Batch',
     ...(o.showBranch ? ['Branch', 'Vertical'] : []),
     'Enrolment Date', 'Gross Fee', 'Discount', 'Net Fee', 'Paid', 'Balance', 'Next Due', 'Last Payment', 'Payment Plan',
     'Payment Status', 'Enrolment Status',
@@ -122,6 +139,18 @@ export function enrolmentCells(e: any, o: EnrolmentColOpts & { actions: ReactNod
   return [
     { node: <b className="mono">{e.enrolment_no}</b>, sort: e.enrolment_no },
     { node: <div><b className="nm">{e.lead_name ?? e.student_name ?? '—'}</b><div className="sub mono">{e.student_id || e.lead_phone || ''}</div></div>, sort: String(e.lead_name ?? '').toLowerCase() },
+    // FB-2026-065 — the number beside the name, with call / copy / WhatsApp / WhatsApp Cloud.
+    ...(o.showPhone ? [{
+      node: (
+        <div className="phone-acts">
+          <span className="mono">{e.lead_phone ?? '—'}</span>
+          <ContactQuickActions phone={e.lead_phone} whatsapp={e.lead_whatsapp}
+            onWaCloud={o.onWaCloud && (e.lead_whatsapp || e.lead_phone)
+              ? () => o.onWaCloud!(String(e.lead_whatsapp || e.lead_phone))
+              : undefined} />
+        </div>),
+      sort: String(e.lead_phone ?? ''),
+    }] as Cell[] : []),
     // S7 (client 4 Sep): the Course column shows the course only — no Branch › Vertical path.
     e.course_name ?? '—',
     { node: e.level_summary ? <span>{e.level_summary}</span> : <span className="sub">—</span>, sort: e.level_summary ?? '' },
