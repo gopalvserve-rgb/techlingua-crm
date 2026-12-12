@@ -133,8 +133,10 @@ const asOpts = (vals: Array<[string, string]>) => vals.map(([id, name]) => ({ id
 
 const PLAN_TYPE_LABEL: Record<string, string> = { full: 'Full payment', installment: 'Instalments', emi: 'Instalments', custom: 'Custom' };
 // The enrolment's payment-plan INTENT code (enrolment.payment_plan) → a readable Fee Plan label.
-// FB-2026-039 — one definition of that wording, shared with the profile and the enrolment lists.
-const FEE_PLAN_LABEL = PLAN_WORDS;
+// FB-2026-039 — one definition of that wording (PLAN_WORDS), shared with the profile and the enrolment lists.
+// Read it at render time, NEVER copy it into a module-level const: enrolmentfees.tsx imports this file
+// back (PlanDetailModal), and a top-level `const X = PLAN_WORDS` runs before PLAN_WORDS exists in the
+// production bundle -> "Cannot access before initialization" -> the whole app is a blank page (12 Dec 2026).
 const PLAN_STATUS_BADGE: Record<string, [string, string]> = {
   active: ['Active', 'b-indigo'], completed: ['Completed', 'b-green'], cancelled: ['Cancelled', 'b-gray'],
 };
@@ -606,7 +608,7 @@ export function FeeDuesScreen() {
           discount: ((Number(r.total_fee_minor ?? r.amount_minor) - Number(r.net_fee_minor ?? r.amount_minor)) / 100).toFixed(2),
           paid_to_date: (Number(r.enrolment_paid_minor ?? r.paid_minor ?? 0) / 100).toFixed(2),
           net_fee: (Number(r.net_fee_minor ?? r.amount_minor) / 100).toFixed(2),
-          fee_plan: r.plan_label ?? FEE_PLAN_LABEL[r.fee_plan] ?? r.fee_plan ?? '',
+          fee_plan: r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '',
           instalments_due: r.due_count ?? 1,
           due_fee: (Number(r.outstanding_minor) / 100).toFixed(2),
           balance: (Number(r.balance_minor ?? r.outstanding_minor) / 100).toFixed(2),
@@ -638,7 +640,7 @@ export function FeeDuesScreen() {
               return <span><b className="mono">{fmtINR(gross)}</b>{disc > 0 ? <div className="sub" style={{ color: 'var(--good)' }}>− {fmtINR(disc)} disc</div> : null}</span>;
             })() },
           { mono: fmtINR(Number(r.net_fee_minor ?? r.amount_minor)) },
-          r.plan_label ?? FEE_PLAN_LABEL[r.fee_plan] ?? r.fee_plan ?? '—',
+          r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '—',
           { mono: fmtINR(r.outstanding_minor) },
           // Balance = enrolment-level Net − everything receipted; also show paid-to-date (client 30-Aug).
           { node: (() => {

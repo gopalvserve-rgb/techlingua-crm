@@ -51,6 +51,8 @@ describe('FB-2026-039 (b) — the fee plan reads as instalments, never EMI or a 
 
   it('Fee Management words the intent the same way (one shared map)', () => {
     const src = RAW['./paymentplans.tsx'];
-    expect(src).toContain('const FEE_PLAN_LABEL = PLAN_WORDS;');
+    expect(src).toContain('PLAN_WORDS[r.fee_plan]');
+    // a module-level alias of an import from enrolmentfees.tsx (a circular import) blanked the app on 12 Dec
+    expect(src).not.toMatch(/^const \w+ = PLAN_WORDS;/m);
   });
 });
