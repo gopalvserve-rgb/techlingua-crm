@@ -91,7 +91,7 @@ import { PlacementsScreen, PlacementsTab } from './placements';
 import { CatalogScreen, InventoryScreen, AssetsScreen, VendorsScreen, ProcurementScreen } from './operations';
 import { InvoicesScreen, FinanceDashboard } from './invoices';
 import { PaymentPlansScreen, FeeDuesScreen, PlanDetailModal } from './paymentplans';
-import { EnrolmentActions, paymentStatusCell } from './enrolmentfees';
+import { EnrolmentActions, paymentStatusCell, planWords } from './enrolmentfees';
 import { PaymentsScreen } from './payments';
 import { RefundsScreen } from './refunds';
 import { RevenueScreen, CollectionReportsScreen } from './revenue';
@@ -6724,7 +6724,8 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     Number(e.exam_fee_minor ?? 0) > 0
                       ? <span data-testid={`enrol-exam-fee-${e.id}`}>{money(e.exam_fee_minor)}</span>
                       : <span className="sub" data-testid={`enrol-exam-fee-${e.id}`}>{'—'}</span>,
-                    e.payment_plan ?? '—',
+                    // FB-2026-039 — the fee plan in words, never the raw code / "EMI"
+                    planWords(e.payment_plan),
                     // FB-2026-038 — paid so far against this enrolment, its own column.
                     <b style={{ color: '#15803d' }} data-testid={`enrol-paid-${e.id}`}>{money(e.paid_minor ?? 0)}</b>,
                     // dev/100 (client): Balance / Due Fee = net fee + exam fee - fees paid (the API's
@@ -6972,7 +6973,7 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                         </div>
                       </>
                     ) : <span className="sub">{'—'}</span>}</td>
-                    <td>{e.payment_plan ?? '—'}</td>
+                    <td>{planWords(e.payment_plan)}</td>
                     {/* FB-2026-038 — "how much has he paid so far", next to the Due. */}
                     <td><b style={{ color: '#15803d' }} data-testid={`fee-paid-${e.id}`}>{money(e.paid_minor ?? 0)}</b></td>
                     <td><b style={{ color: Number(e.outstanding_minor ?? 0) > 0 ? '#b91c1c' : '#15803d' }} data-testid={`fee-due-${e.id}`}>{money(e.outstanding_minor ?? 0)}</b>{Number(e.exam_fee_minor ?? 0) > 0 ? <div className="sub" style={{ fontSize: 10 }} data-testid={`fee-due-exam-note-${e.id}`}>incl. {money(Math.max(0, Number(e.exam_fee_minor) - Number(e.exam_paid_minor ?? 0)))} exam fee{Number(e.exam_paid_minor ?? 0) > 0 ? ' still to come' : ''}</div> : null}</td>
@@ -7023,7 +7024,7 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                       Number(r.exam_fee_minor ?? 0) > 0
                         ? <span data-testid={`receipt-exam-fee-${r.id}`}>{money(r.exam_fee_minor)}</span>
                         : <span className="sub" data-testid={`receipt-exam-fee-${r.id}`}>{'—'}</span>,
-                      r.payment_plan ?? '—',
+                      planWords(r.payment_plan),
                       // FB-2026-049 (re-opened) — today's 'Due Fee' used to sit here. It was the
                       // same figure on every receipt of the same course, so it is off this list;
                       // Course Enrollment and Fee Management carry it once per course.
@@ -8204,7 +8205,7 @@ export function ViewEnrolmentModal({ enrolment: e, studentId, onClose }: { enrol
           ['Total Fee', money(e.total_fee_minor ?? e.gross_fee_minor ?? e.fee_minor)],
           ['Discount', discLabel],
           ['Net Fee', <b>{money(e.net_fee_minor)}</b>],
-          ['Fee Plan', e.payment_plan ?? '—'],
+          ['Fee Plan', planWords(e.payment_plan)],
           ['Training Mode', e.training_mode ?? '—'],
           ['Paid', money(e.paid_minor ?? 0)],
           ['Due Fee', <b style={{ color: enrolmentDueMinor(e) > 0 ? '#b91c1c' : '#15803d' }} data-testid="enrol-view-due">{money(enrolmentDueMinor(e))}</b>],

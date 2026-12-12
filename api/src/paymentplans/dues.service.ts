@@ -7,6 +7,7 @@ import { MessagingService } from '../messaging/messaging.service';
 import { SettingsService } from '../common/settings.service';
 import { formatINR } from '../common/money.util';
 import { DEFAULT_FEE_REMINDER, FeeReminderConfig } from './reminder.worker';
+import { installmentCountSql } from './schedule.util';
 
 interface Me { id: number; name: string }
 
@@ -94,8 +95,9 @@ export class DuesService {
              COALESCE(NULLIF(e.gross_fee_minor, 0), e.fee_minor) AS total_fee_minor,
              e.net_fee_minor AS net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor, e.payment_plan AS fee_plan,
              -- client 31 Oct (11): the CURRENT plan (after any re-setup), not the intent typed at the desk
+             -- FB-2026-039: the down payment is NOT one of the instalments it counts
              (SELECT CASE WHEN cp.plan_type = 'full' THEN 'Full payment'
-                         ELSE (SELECT count(*) FROM installment ci WHERE ci.plan_id = cp.id)::text || ' instalments' END
+                         ELSE ${installmentCountSql('cp')}::text || ' instalments' END
                 FROM payment_plan cp
                WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
                ORDER BY cp.id DESC LIMIT 1) AS plan_label,
@@ -145,8 +147,9 @@ export class DuesService {
              COALESCE(NULLIF(e.gross_fee_minor, 0), e.fee_minor) AS total_fee_minor,
              e.net_fee_minor AS net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor, e.payment_plan AS fee_plan,
              -- client 31 Oct (11): the CURRENT plan (after any re-setup), not the intent typed at the desk
+             -- FB-2026-039: the down payment is NOT one of the instalments it counts
              (SELECT CASE WHEN cp.plan_type = 'full' THEN 'Full payment'
-                         ELSE (SELECT count(*) FROM installment ci WHERE ci.plan_id = cp.id)::text || ' instalments' END
+                         ELSE ${installmentCountSql('cp')}::text || ' instalments' END
                 FROM payment_plan cp
                WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
                ORDER BY cp.id DESC LIMIT 1) AS plan_label,

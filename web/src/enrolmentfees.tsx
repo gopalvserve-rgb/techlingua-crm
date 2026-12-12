@@ -54,8 +54,16 @@ export async function openPdf(path: string, print = false) {
 export const PAYMENT_STATUS_BADGE: Record<string, string> = {
   Paid: 'b-green', Partial: 'b-blue', Unpaid: 'b-gray', Overdue: 'b-red', 'Due Soon': 'b-orange',
 };
-/** Payment plan in words — "3 Installments", never "3 EMI" (an EMI suggests a loan with interest). */
-export const PLAN_WORDS: Record<string, string> = { full: 'Full payment', emi_3: '3 Installments', emi_6: '6 Installments', custom: 'Custom' };
+/**
+ * Payment plan in words — never "3 EMI" (an EMI suggests a loan with interest), and never the
+ * raw code. FB-2026-039 (client, 1 Dec 2026): "here EMI 3 is showing. This is not EMI, it has to
+ * be instalment, because instalment is going on everywhere." Worded exactly like the plan_label
+ * the API builds from the live plan, so one column never mixes the two spellings.
+ */
+export const PLAN_WORDS: Record<string, string> = { full: 'Full payment', emi_3: '3 instalments', emi_6: '6 instalments', custom: 'Custom' };
+
+/** The enrolment's fee-plan intent in words, for a screen that has no plan_label to show. */
+export const planWords = (code?: string | null): string => PLAN_WORDS[String(code ?? '')] ?? (code ? String(code) : '—');
 export const PAYMENT_STATUSES = ['Paid', 'Partial', 'Unpaid', 'Overdue', 'Due Soon'];
 const ENR_STATUS_BADGE: Record<string, string> = {
   active: 'b-green', pending_approval: 'b-amber', cancelled: 'b-gray', rejected: 'b-rose', completed: 'b-indigo',

@@ -5,7 +5,7 @@ import { ScopeResolverService } from '../rbac/scope-resolver.service';
 import { ResolvedScope, ScopeColumnMap } from '../rbac/rbac.types';
 import { rupeesToMinor } from '../common/money.util';
 import { toDateString } from '../common/date.util';
-import { Frequency, PlanType, generateSchedule } from './schedule.util';
+import { Frequency, PlanType, generateSchedule, installmentCountSql } from './schedule.util';
 
 /**
  * PAYMENT PLANS (Phase 3 Batch 2). A plan turns an enrolment's payment INTENT
@@ -73,7 +73,10 @@ export class PlanService {
               COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
               c.name AS course_name, b.name AS branch_name, v.name AS vertical_name,
               u.name AS counsellor_name,
-              (SELECT count(*) FROM installment i WHERE i.plan_id = pp.id) AS installment_count,
+              -- FB-2026-039 (client, 1 Dec 2026) — "the down payment is also counting the
+              -- installments": the down payment is row #1 of the plan, and the client wants the
+              -- number of instalments created AFTER it.
+              ${installmentCountSql('pp', 'i')} AS installment_count,
               (SELECT COALESCE(sum(i.amount_minor),0) FROM installment i WHERE i.plan_id = pp.id) AS scheduled_minor,
               (SELECT COALESCE(sum(i.paid_minor),0) FROM installment i WHERE i.plan_id = pp.id) AS paid_minor,
               (SELECT count(*) FROM installment i WHERE i.plan_id = pp.id

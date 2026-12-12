@@ -20,7 +20,7 @@ import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { CollectModal } from './sprint5';
 import { RowMenu, RowMenuItem } from './rowactions';
-import { AuditHistoryModal, FeeCards, FeeLedgerModal, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
+import { AuditHistoryModal, FeeCards, FeeLedgerModal, PLAN_WORDS, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
 import { DateRange, navList, navRange } from './daterange';
 import { askConfirm, askText } from './askdialog';
 
@@ -133,7 +133,8 @@ const asOpts = (vals: Array<[string, string]>) => vals.map(([id, name]) => ({ id
 
 const PLAN_TYPE_LABEL: Record<string, string> = { full: 'Full payment', installment: 'Instalments', emi: 'Instalments', custom: 'Custom' };
 // The enrolment's payment-plan INTENT code (enrolment.payment_plan) → a readable Fee Plan label.
-const FEE_PLAN_LABEL: Record<string, string> = { full: 'Full payment', emi_3: '3 installments', emi_6: '6 installments', custom: 'Custom' };
+// FB-2026-039 — one definition of that wording, shared with the profile and the enrolment lists.
+const FEE_PLAN_LABEL = PLAN_WORDS;
 const PLAN_STATUS_BADGE: Record<string, [string, string]> = {
   active: ['Active', 'b-indigo'], completed: ['Completed', 'b-green'], cancelled: ['Cancelled', 'b-gray'],
 };

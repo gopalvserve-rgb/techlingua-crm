@@ -25,6 +25,28 @@
  * calendar days — no timezone, because a due DATE has none.
  */
 
+/**
+ * The label generateSchedule() writes on the down-payment row — the ONE marker that tells a
+ * down payment apart from a real installment, because `installment` has no flag column.
+ */
+export const DOWN_PAYMENT_LABEL = 'Down payment';
+
+/**
+ * FB-2026-039 (client, 1 Dec 2026) — "the down payment is also counting the installments …
+ * if we have taken the down payment and set up, then the number of installments created AFTER
+ * that should be shown."  The down payment IS installment row #1 of the plan (see above), so
+ * every list that counted `installment` rows read "4 instalments" for a plan the client had
+ * built as a down payment plus 3 instalments. This is the count those lists must use instead:
+ * the plan's installments, the down payment excluded.
+ *
+ * `plan` / `inst` are the SQL aliases at the call site (cp/ci, pp/i, …).
+ */
+export function installmentCountSql(plan: string, inst = 'ci'): string {
+  return `(SELECT count(*) FROM installment ${inst}
+             WHERE ${inst}.plan_id = ${plan}.id
+               AND ${inst}.label IS DISTINCT FROM '${DOWN_PAYMENT_LABEL}')`;
+}
+
 export type PlanType = 'full' | 'installment' | 'emi' | 'custom';
 export type Frequency = 'once' | 'weekly' | 'monthly' | 'custom';
 
@@ -150,7 +172,7 @@ export function generateSchedule(input: ScheduleInput): ScheduleRow[] {
   const rows: ScheduleRow[] = [];
   let seq = 1;
   if (down > 0) {
-    rows.push({ seq_no: seq++, due_date: ymd(input.start_date), amount_minor: down, label: 'Down payment' });
+    rows.push({ seq_no: seq++, due_date: ymd(input.start_date), amount_minor: down, label: DOWN_PAYMENT_LABEL });
   }
   // when there IS a down payment, the N installments start one period AFTER the start date
   const baseOffset = down > 0 ? 1 : 0;

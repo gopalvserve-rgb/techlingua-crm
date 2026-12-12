@@ -9,6 +9,7 @@ import { rupeesToMinor } from '../common/money.util';
 import { ApprovalService, requiredSteps } from './approval.service';
 import { requireDateString, assertDateRange } from '../common/date.util';
 import { FinanceSettingsService } from '../finance/finance-settings.service';
+import { installmentCountSql } from '../paymentplans/schedule.util';
 import { DiscountMasterService } from '../finance/discount-master.service';
 import { RbacDataService } from '../rbac/rbac-data.service';
 import { PlanService, recordPlanHistory } from '../paymentplans/plan.service';
@@ -69,8 +70,10 @@ export const ENROLMENT_SCOPE_COLS: ScopeColumnMap = {
 };
 
 export const PAYMENT_PLANS = ['full', 'emi_3', 'emi_6', 'custom'] as const;
+// FB-2026-039 — "this is not EMI, it has to be instalment": the fee-plan intent is offered to
+// the UI in the same words the live plan's plan_label uses, so no screen says EMI.
 export const PLAN_LABELS: Record<string, string> = {
-  full: 'Full payment', emi_3: '3 installments', emi_6: '6 installments', custom: 'Custom',
+  full: 'Full payment', emi_3: '3 instalments', emi_6: '6 instalments', custom: 'Custom',
 };
 
 @Injectable()
@@ -223,8 +226,11 @@ export class EnrolmentService implements OnApplicationBootstrap {
 
     return this.db.query<any>(
       `SELECT e.id, e.enrolment_no, e.status, e.start_date, e.payment_plan,
+              -- FB-2026-039 — the DOWN PAYMENT is installment row #1 of the plan, so this used
+              -- to read "4 instalments" on a down payment + 3 instalments. It now counts the
+              -- instalments only (api/src/paymentplans/schedule.util.ts).
               (SELECT CASE WHEN cp.plan_type = 'full' THEN 'Full payment'
-                         ELSE (SELECT count(*) FROM installment ci WHERE ci.plan_id = cp.id)::text || ' instalments' END
+                         ELSE ${installmentCountSql('cp')}::text || ' instalments' END
                 FROM payment_plan cp
                WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
                ORDER BY cp.id DESC LIMIT 1) AS plan_label,
