@@ -275,8 +275,9 @@ describe('Sale Closure', () => {
     expect(screen.getAllByText('₹40,500.00').length).toBeGreaterThan(0);     // net fee
     expect(screen.getAllByText('₹20,000.00').length).toBeGreaterThan(0);     // paid
     expect(screen.getAllByText('₹20,500.00').length).toBeGreaterThan(0);     // balance
-    // "3 Installments", never "3 EMI" — an EMI suggests a loan with interest
-    expect(screen.getByText('3 Installments')).toBeTruthy();
+    // "3 instalments", never "3 EMI" — an EMI suggests a loan with interest, and FB-2026-039
+    // ("this is not EMI, it has to be instalment") settled the wording across every screen
+    expect(screen.getByText('3 instalments')).toBeTruthy();
     expect(screen.queryByText('3 EMI')).toBeNull();
     // Payment status and Enrolment status are separate columns; Student (not Lead), Paid (not Collected)
     expect(screen.getByRole('columnheader', { name: 'Payment Status' })).toBeTruthy();

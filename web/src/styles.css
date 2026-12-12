@@ -652,8 +652,10 @@ select.ainp option{background:var(--surface);color:var(--text)}
 .upick-caret{width:13px;height:13px;color:var(--text-dim);flex:none}
 .upick-chips{display:flex;flex-wrap:wrap;gap:5px;flex:1;align-items:center}
 .upick-chips input{flex:1;min-width:90px;background:none;border:none;outline:none;color:var(--text);font-size:13px;font-family:inherit;padding:3px 2px}
-.upick-chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--primary);background:var(--primary-soft);border-radius:7px;padding:3px 5px 3px 8px}
-.upick-chip button{display:grid;place-items:center;width:15px;height:15px;border-radius:50%;color:var(--primary);opacity:.7}
+.upick-chip{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;color:var(--primary);background:var(--primary-soft);border-radius:7px;padding:3px 5px 3px 8px;max-width:100%;min-width:0}
+/* FB-2026-036 — a long value is CUT inside the chip; it never widens the control. */
+.upick-chip-nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.upick-chip button{flex:none;display:grid;place-items:center;width:15px;height:15px;border-radius:50%;color:var(--primary);opacity:.7}
 .upick-chip button:hover{opacity:1;background:color-mix(in srgb,var(--primary) 22%,transparent)}
 .upick-chip button svg{width:9px;height:9px}
 .upick-count{font-size:10px;font-weight:600;color:var(--text-dim);white-space:nowrap}
@@ -892,7 +894,17 @@ select.ainp option{background:var(--surface);color:var(--text)}
 .fmulti>.fmulti-lbl{display:inline-flex;align-items:center;gap:6px;font-size:10px;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:.04em;padding-left:2px}
 .fmulti>.fmulti-lbl svg{width:12px;height:12px;opacity:.7}
 .fmulti .upick-ctl{min-height:34px;padding:3px 8px}
-.fmulti .upick-chips input{min-width:56px;font-size:12px}
+.fmulti .upick-chips input{min-width:0;flex:1 1 56px;font-size:12px}
+/* FB-2026-036 (client, 1 Dec 2026) — "in any module, the filter that you have applied ... it has
+   come OUT. Whenever you select, it comes out from here ... if it comes out of this line then it
+   will be difficult. Please fix this UI once."  .fmulti is a fixed 158-230px column, but the
+   control inside it could not shrink: .upick-chips is a flex child whose default min-width:auto
+   is its widest chip plus a 56px input, so one selected value made the control wider than its
+   box and it painted over the filter next to it. Same containment the top-bar scope pickers
+   (.scope-multi, further down this file) have had all along: let the chip row shrink, let the
+   search input give up its width once something is picked, and never paint outside the box. */
+.fmulti .upick-ctl{overflow:hidden}
+.fmulti .upick-chips{min-width:0}
 @media(max-width:1280px){.fmulti{min-width:140px;max-width:200px}}
 
 /* Sectioned modal forms (Student Admission form, Aug 2026) — a light group heading. */

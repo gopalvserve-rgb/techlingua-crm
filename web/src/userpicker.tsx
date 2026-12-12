@@ -134,8 +134,10 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
         <Ic k="search" className="upick-mag" />
         <div className="upick-chips">
           {value.map((id) => (
-            <span className="upick-chip" key={id}>
-              {chipName(Number(id))}
+            <span className="upick-chip" key={id} title={chipName(Number(id))}>
+              {/* FB-2026-036 — the name is its own element so a long one can be cut with an
+                  ellipsis INSIDE the box instead of pushing the control out of it. */}
+              <span className="upick-chip-nm">{chipName(Number(id))}</span>
               {!disabled && (
                 <button type="button" aria-label={`Remove ${chipName(Number(id))}`}
                   onClick={(e) => { e.stopPropagation(); onChange(value.filter((x) => Number(x) !== Number(id))); }}>
@@ -150,7 +152,12 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
             onFocus={() => setOpen(true)} onKeyDown={onKey}
             role="combobox" aria-expanded={open} aria-autocomplete="list" />
         </div>
-        {multiple && value.length > 0 && <span className="upick-count">{value.length} selected</span>}
+        {/* FB-2026-036 (client, 1 Dec 2026) — "whenever you select, it comes out from here, ONE
+            selected … if it comes out of this line then it will be difficult." With one chip on
+            screen the "1 selected" summary says nothing the chip has not already said, and it is
+            what tipped the narrow filter controls over their width. From two it earns its place
+            (the chips may be cut); the dropdown's own footer always shows the count. */}
+        {multiple && value.length > 1 && <span className="upick-count">{value.length} selected</span>}
         <Ic k="chevd" className="upick-caret" />
       </div>
       {open && !disabled && (
