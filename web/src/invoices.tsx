@@ -17,7 +17,8 @@ import { Cell, Kpis, HBars, TableCard } from './renderer';
 import { toast, useFetch, useRef_, selectableUsers } from './refdata';
 import { DateRange, DR_PRESETS, fmtDMYIST, matchPreset, navRange, presetRange } from './daterange';
 import { useScope } from './scope';
-import { FilterMulti, EnumMulti, ScreenCtx } from './dyn';
+import { FilterMulti, EnumMulti, ScreenCtx, useWaCloudChat } from './dyn';
+import { PhoneActions } from './contactactions';
 import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { askConfirm, askText } from './askdialog';
@@ -55,6 +56,8 @@ export function InvoicesScreen() {
   const { can } = useAuth();
   const ref = useRef_();
   const { scope: gScope } = useScope();
+  // FB-2026-065 (re-opened) — Live Chat on the buyer's number, the shared handler
+  const onWaCloud = useWaCloudChat();
   const [tick, setTick] = useState(0);
   const [q, setQ] = useState('');
   const [fStatus, setFStatus] = useState<string[]>([]);
@@ -141,12 +144,16 @@ export function InvoicesScreen() {
           sgst: (Number(r.sgst_minor) / 100).toFixed(2), igst: (Number(r.igst_minor) / 100).toFixed(2),
           total: (Number(r.total_minor) / 100).toFixed(2),
         })))} onRefresh={after} />}
-        cols={['Invoice #', 'Date', 'Buyer', 'Supply', 'Taxable', 'GST', 'Total', 'Branch', 'Status', 'Actions']}
+        cols={['Invoice #', 'Date', 'Buyer', 'Phone & Actions', 'Supply', 'Taxable', 'GST', 'Total', 'Branch', 'Status', 'Actions']}
         empty="No invoices yet — raise a GST tax invoice from an enrolment."
         rows={rows.map((r): Cell[] => [
           { node: <b className="mono">{r.invoice_no || 'Draft'}</b> },
           dt(r.invoice_date),
           { node: <div><b className="nm">{r.buyer_name}</b>{r.buyer_gstin ? <div className="sub mono">{r.buyer_gstin}</div> : null}</div> },
+          // FB-2026-065 (re-opened 11 Dec 2026) — the number + call / copy / WhatsApp / Cloud chat.
+          // The buyer's own number on the invoice first, then the enrolment's student / lead.
+          { node: <PhoneActions phone={r.student_phone} whatsapp={r.student_whatsapp} onWaCloud={onWaCloud} />,
+            sort: String(r.student_phone ?? '') },
           { b: [r.supply_type === 'inter' ? 'IGST' : 'CGST+SGST', r.supply_type === 'inter' ? 'b-amber' : 'b-cyan'] },
           { mono: fmtINR(r.taxable_minor) },
           { mono: fmtINR(Number(r.cgst_minor) + Number(r.sgst_minor) + Number(r.igst_minor)) },

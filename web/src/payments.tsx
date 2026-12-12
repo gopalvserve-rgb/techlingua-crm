@@ -15,7 +15,8 @@ import { Ic } from './icons';
 import { Cell, Kpis, TableCard } from './renderer';
 import { toast, useFetch, useRef_ } from './refdata';
 import { useScope } from './scope';
-import { FilterMulti } from './dyn';
+import { FilterMulti, useWaCloudChat } from './dyn';
+import { PhoneActions } from './contactactions';
 import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { askConfirm } from './askdialog';
@@ -43,6 +44,8 @@ export function PaymentsScreen() {
   const { can } = useAuth();
   const ref = useRef_();
   const { scope: gScope } = useScope();
+  // FB-2026-065 (re-opened) — Live Chat on the student's number, the shared handler
+  const onWaCloud = useWaCloudChat();
   const [tick, setTick] = useState(0);
   const [q, setQ] = useState('');
   const [fStatus, setFStatus] = useState<string[]>([]);
@@ -101,11 +104,14 @@ export function PaymentsScreen() {
           receipt: r.receipt_no || '', created: dt(r.created_at), paid_at: dt(r.paid_at),
           branch: r.branch_name, vertical: r.vertical_name,
         })))} onRefresh={after} />}
-        cols={['Enrolment', 'Student', 'Amount', 'Status', 'Mode', 'Gateway ref', 'Receipt', 'Date', 'Branch', 'Actions']}
+        cols={['Enrolment', 'Student', 'Phone & Actions', 'Amount', 'Status', 'Mode', 'Gateway ref', 'Receipt', 'Date', 'Branch', 'Actions']}
         empty="No online payments yet — create a Razorpay payment link on an enrolment."
         rows={rows.map((r): Cell[] => [
           { node: <b className="mono">{r.enrolment_no}</b> },
           { node: <div><b className="nm">{r.student_name}</b>{r.course_name ? <div className="sub">{r.course_name}</div> : null}</div> },
+          // FB-2026-065 (re-opened 11 Dec 2026) — the number + call / copy / WhatsApp / Cloud chat
+          { node: <PhoneActions phone={r.student_phone} whatsapp={r.student_whatsapp} onWaCloud={onWaCloud} />,
+            sort: String(r.student_phone ?? '') },
           { mono: fmtINR(r.amount_minor) },
           { b: STATUS_BADGE[r.status] ?? [r.status, 'b-gray'] },
           'Razorpay',

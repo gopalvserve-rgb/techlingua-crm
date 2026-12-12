@@ -87,12 +87,17 @@ export class PaymentService {
       `SELECT p.id, p.amount_minor, p.currency, p.status, p.gateway, p.gateway_order_id,
               p.gateway_payment_id, p.gateway_link_id, p.short_url, p.fee_receipt_id,
               p.created_at, p.paid_at, p.failed_reason, p.enrolment_id, p.installment_id,
-              e.enrolment_no, e.net_fee_minor, l.full_name AS student_name, l.phone AS student_phone,
+              e.enrolment_no, e.net_fee_minor, l.full_name AS student_name,
+              -- FB-2026-065 (re-opened 11 Dec 2026): the number + the WhatsApp number on the row,
+              -- read the same way every other list reads them (lead first, then the student).
+              COALESCE(l.phone, sp.phone) AS student_phone,
+              COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
               c.name AS course_name, b.name AS branch_name, v.name AS vertical_name,
               fr.receipt_no, u.name AS created_by_name
          FROM payment p
          JOIN enrolment e ON e.id = p.enrolment_id
          JOIN lead l ON l.id = e.lead_id
+         LEFT JOIN student sp ON sp.id = e.student_profile_id AND sp.deleted_at IS NULL
          JOIN branch b ON b.id = p.branch_id
          JOIN vertical v ON v.id = p.vertical_id
          LEFT JOIN m_course c ON c.id = e.course_id

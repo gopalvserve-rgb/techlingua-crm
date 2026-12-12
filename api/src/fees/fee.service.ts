@@ -151,6 +151,11 @@ export class FeeService {
               (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)
                  - COALESCE((SELECT sum(x.amount_minor) FROM fee_receipt x WHERE x.enrolment_id = e.id AND x.deleted_at IS NULL), 0)) AS current_balance_minor,
               COALESCE(l.full_name, sp.full_name) AS lead_name, c.name AS course_name,
+              -- FB-2026-065 (re-opened 11 Dec 2026) — "also do the same things in ... Fee
+              -- Collection": the student's number and WhatsApp number on the receipt row, so it
+              -- carries the same call / copy / WhatsApp actions as a lead row.
+              COALESCE(l.phone, sp.phone) AS student_phone,
+              COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
               b.name AS branch_name, v.name AS vertical_name, u.name AS received_by_name,
               ca.workflow_status AS approval_status,
               inv.id AS invoice_id, inv.invoice_no, inv.status AS invoice_status

@@ -125,6 +125,20 @@ export const ScreenCtx = createContext<ScreenCtxT>(null as unknown as ScreenCtxT
 const useScreen = () => useContext(ScreenCtx);
 
 /**
+ * FB-2026-065 — the one "WhatsApp from the CRM number" handler every money screen hands to
+ * ContactQuickActions / PhoneActions: open Live Chat on that number. Returns undefined (so the
+ * Cloud button simply is not drawn) when the user cannot read messages, or when the screen is
+ * rendered with no Shell around it — which is how the bare unit tests mount these lists.
+ */
+export function useWaCloudChat(): ((phone: string) => void) | undefined {
+  const screen = useContext(ScreenCtx);
+  const { can } = useAuth();
+  return screen != null && can('message.read')
+    ? (phone: string) => screen.go('engage', 'inbox', { phone })
+    : undefined;
+}
+
+/**
  * DEF-05 — re-seed a URL-driven filter when an IN-APP re-navigation changes the query string while
  * the target screen is already mounted. Fires only when the search string actually CHANGES; a manual
  * filter edit never touches the URL, so the user's own changes are preserved. The initial mount is a

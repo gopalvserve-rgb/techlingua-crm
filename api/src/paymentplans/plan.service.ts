@@ -68,6 +68,9 @@ export class PlanService {
               COALESCE(fr.paid_minor, 0) AS enrolment_paid_minor,
               (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(fr.paid_minor, 0) AS balance_minor,
               COALESCE(l.full_name, sp.full_name) AS student_name, COALESCE(l.phone, sp.phone) AS student_phone,
+              -- FB-2026-065 (re-opened 11 Dec 2026): the Payment Plans list carries the student's
+              -- number and its WhatsApp number, so the row can call / copy / WhatsApp like a lead.
+              COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
               c.name AS course_name, b.name AS branch_name, v.name AS vertical_name,
               u.name AS counsellor_name,
               (SELECT count(*) FROM installment i WHERE i.plan_id = pp.id) AS installment_count,

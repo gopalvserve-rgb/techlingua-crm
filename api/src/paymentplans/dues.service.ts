@@ -80,6 +80,8 @@ export class DuesService {
              e.id AS enrolment_id, e.enrolment_no, i.plan_id, i.seq_no,
              COALESCE(l.full_name, sp.full_name) AS student_name,
              COALESCE(l.phone, sp.phone) AS student_phone,
+             -- FB-2026-065 (re-opened 11 Dec 2026): Fee Management rows carry the WhatsApp number too
+             COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
              COALESCE(l.email, sp.email) AS student_email,
              e.course_id, c.name AS course_name,
              e.branch_id, b.name AS branch_name, e.vertical_id, v.name AS vertical_name,
@@ -129,6 +131,8 @@ export class DuesService {
              e.id AS enrolment_id, e.enrolment_no, NULL::bigint AS plan_id, 1 AS seq_no,
              COALESCE(l.full_name, sp.full_name) AS student_name,
              COALESCE(l.phone, sp.phone) AS student_phone,
+             -- FB-2026-065 (re-opened 11 Dec 2026): Fee Management rows carry the WhatsApp number too
+             COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
              COALESCE(l.email, sp.email) AS student_email,
              e.course_id, c.name AS course_name,
              e.branch_id, b.name AS branch_name, e.vertical_id, v.name AS vertical_name,

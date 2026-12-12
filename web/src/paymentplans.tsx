@@ -14,7 +14,8 @@ import { Ic } from './icons';
 import { Cell, Kpis, HBars, TableCard } from './renderer';
 import { toast, useFetch, useRef_, selectableUsers } from './refdata';
 import { useScope } from './scope';
-import { FilterMulti, EnumMulti, EnrolmentFeeSetupModal } from './dyn';
+import { FilterMulti, EnumMulti, EnrolmentFeeSetupModal, useWaCloudChat } from './dyn';
+import { PhoneActions } from './contactactions';
 import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { CollectModal } from './sprint5';
@@ -168,6 +169,8 @@ export function PaymentPlansScreen() {
   const { can } = useAuth();
   const ref = useRef_();
   const { scope: gScope } = useScope();
+  // FB-2026-065 (re-opened) — Live Chat on the student's number, the shared handler
+  const onWaCloud = useWaCloudChat();
   const [tick, setTick] = useState(0);
   const [q, setQ] = useState('');
   const [fStatus, setFStatus] = useState<string[]>([]);
@@ -237,11 +240,14 @@ export function PaymentPlansScreen() {
           outstanding: ((Number(r.scheduled_minor) - Number(r.paid_minor)) / 100).toFixed(2),
           overdue: r.overdue_count, branch: r.branch_name, vertical: r.vertical_name, status: r.status,
         })))} onRefresh={after} />}
-        cols={['Enrolment', 'Student', 'Type', 'Installments', 'Total', 'Paid', 'Outstanding', 'Overdue', 'Branch', 'Status', 'Actions']}
+        cols={['Enrolment', 'Student', 'Phone & Actions', 'Type', 'Installments', 'Total', 'Paid', 'Outstanding', 'Overdue', 'Branch', 'Status', 'Actions']}
         empty="No payment plans yet — build one on an enrolment to schedule installments."
         rows={rows.map((r): Cell[] => [
           { node: <b className="mono">{r.enrolment_no}</b> },
           { node: <div><b className="nm">{r.student_name}</b>{r.course_name ? <div className="sub">{r.course_name}</div> : null}</div> },
+          // FB-2026-065 (re-opened 11 Dec 2026) — the number + call / copy / WhatsApp / Cloud chat
+          { node: <PhoneActions phone={r.student_phone} whatsapp={r.student_whatsapp} onWaCloud={onWaCloud} />,
+            sort: String(r.student_phone ?? '') },
           { b: [PLAN_TYPE_LABEL[r.plan_type] || r.plan_type, 'b-cyan'] },
           { node: <span>{r.installment_count} · {r.frequency}</span> },
           { mono: fmtINR(r.total_minor) },
@@ -462,6 +468,8 @@ export function FeeDuesScreen() {
   const { can } = useAuth();
   const ref = useRef_();
   const { scope: gScope } = useScope();
+  // FB-2026-065 (re-opened) — Live Chat on the student's number, the shared handler
+  const onWaCloud = useWaCloudChat();
   const [tick, setTick] = useState(0);
   const [q, setQ] = useState('');
   // FB-2026-031 - the Finance Dashboard's Overdue Fee card opens this list already filtered
@@ -605,11 +613,14 @@ export function FeeDuesScreen() {
           ageing: (BUCKET_BADGE[r.bucket]?.[0]) ?? r.bucket, days_overdue: r.overdue_days,
           student: r.student_name, trainer: r.trainer_name || '', owner: r.owner_name || '', source: r.source,
         })))} onRefresh={after} />}
-        cols={['Student', 'Roll Number', 'Enrolment', 'Branch', 'Vertical', 'Course', 'Level', 'Enrolment Date', 'Next Due Date', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Balance', 'Payment Status', 'Status', 'Ageing', 'Days overdue', 'Trainer', 'Owner', 'Actions']}
+        cols={['Student', 'Phone & Actions', 'Roll Number', 'Enrolment', 'Branch', 'Vertical', 'Course', 'Level', 'Enrolment Date', 'Next Due Date', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Balance', 'Payment Status', 'Status', 'Ageing', 'Days overdue', 'Trainer', 'Owner', 'Actions']}
         empty="No outstanding dues — every active enrolment is paid up."
         rows={rows.map((r): Cell[] => [
           { node: <div><b className="nm">{r.student_name}</b>{r.source === 'unplanned' ? <div className="sub">No plan</div>
             : <div className="sub">{r.due_count > 1 ? `${r.due_count} instalments due · next #${r.seq_no}` : `Instalment ${r.seq_no}`}</div>}</div>, sort: String(r.student_name ?? '').toLowerCase() },
+          // FB-2026-065 (re-opened 11 Dec 2026) — the number + call / copy / WhatsApp / Cloud chat
+          { node: <PhoneActions phone={r.student_phone} whatsapp={r.student_whatsapp} onWaCloud={onWaCloud} />,
+            sort: String(r.student_phone ?? '') },
           { mono: r.roll_no || '—' },
           { mono: r.enrolment_no },
           r.branch_name || '—',

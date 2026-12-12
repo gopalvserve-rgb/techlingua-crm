@@ -28,7 +28,8 @@ import {
 import { CONVERSION_LABEL_COUNSELLOR } from './metrics';
 import { DateRange, fmtDateTimeIST, presetRange, istDay, navRange } from './daterange';
 import { RowMenu, RowMenuItem } from './rowactions';
-import { EnrolLevelPicker, FeeConfigFields, FilterMulti, LevelSelection, ScreenCtx, feePlanBody, useFeeConfig } from './dyn';
+import { EnrolLevelPicker, FeeConfigFields, FilterMulti, LevelSelection, ScreenCtx, feePlanBody, useFeeConfig, useWaCloudChat } from './dyn';
+import { PhoneActions } from './contactactions';
 import { EnrolmentActions, FeeCards, PAYMENT_STATUSES, ReversePaymentModal, enrolmentCells, enrolmentColumns } from './enrolmentfees';
 import { useScope } from './scope';
 import { askConfirm, askText } from './askdialog';
@@ -1329,6 +1330,11 @@ export function SaleClosure() {
 
   const bump = () => { reload(); summary.reload(); queue.reload(); setTick((t) => t + 1); };
 
+  // FB-2026-065 (re-opened 11 Dec 2026) — "also do the same things in Sale Closure ...": the same
+  // Phone & Actions column Admissions & Enrolment got, from the same helpers, on the same
+  // /enrolments payload (which already carries lead_phone + lead_whatsapp).
+  const colOpts = { showOwner: true, showPhone: true, onWaCloud: useWaCloudChat() };
+
   return (
     <>
       {can('enrolment.create') && (
@@ -1372,10 +1378,10 @@ export function SaleClosure() {
 
       <TableCard
         title="Enrolments" icon="students" listKey="sale-closure"
-        cols={enrolmentColumns({ showOwner: true })}
+        cols={enrolmentColumns(colOpts)}
         empty="No enrolments yet — close a sale from a lead, or convert an accepted quotation."
         rows={rows.map((e): Cell[] => enrolmentCells(e, {
-          showOwner: true,
+          ...colOpts,
           actions: <EnrolmentActions e={e} onChanged={bump}
             extra={[can('enrolment.update') && e.status !== 'cancelled' && e.status !== 'rejected' && { label: 'Edit enrolment', icon: 'pencil', onClick: () => setEdit(e) }]} />,
         }))}
@@ -1938,6 +1944,8 @@ export function FeeCollection() {
   const { can } = useAuth();
   const ref = useRef_();
   const { scope: gScope } = useScope();
+  // FB-2026-065 (re-opened) — Live Chat on the student's number, the same handler as every other list
+  const onWaCloud = useWaCloudChat();
   // SHARED date range on the receipt date (received_at). Default All time.
   // FB-2026-031 - opened from a Finance Dashboard card, this list starts on that card's period.
   const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
@@ -2002,7 +2010,7 @@ export function FeeCollection() {
           the Columns chooser. */}
       <TableCard
         fill title="Fee Receipt Records" icon="rupee"
-        cols={['Receipt', 'Student', 'Enrolment', 'Paid Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
+        cols={['Receipt', 'Student', 'Phone & Actions', 'Enrolment', 'Paid Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
         empty="No payments recorded yet"
         rows={rows.map((r): Cell[] => {
           const reversed = r.reversal_status === 'reversed';
@@ -2010,6 +2018,9 @@ export function FeeCollection() {
           return [
           { node: <b className="mono" style={strike}>{r.receipt_no}</b>, sort: r.receipt_no },
           r.lead_name,
+          // FB-2026-065 (re-opened 11 Dec 2026) — the number + call / copy / WhatsApp / Cloud chat
+          { node: <PhoneActions phone={r.student_phone} whatsapp={r.student_whatsapp} onWaCloud={onWaCloud} />,
+            sort: String(r.student_phone ?? '') },
           { mono: r.enrolment_no },
           { node: <span className="mono" style={strike}>{fmtINR(r.amount_minor)}</span>, sort: Number(r.amount_minor) },
           { b: [r.mode.toUpperCase(), 'b-indigo'] },

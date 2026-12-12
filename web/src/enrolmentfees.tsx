@@ -32,7 +32,7 @@ import { CollectModal } from './sprint5';
 import { EnrolmentFeeSetupModal, FeeConfigFields, ViewEnrolmentModal, feePlanBody, useFeeConfig } from './dyn';
 import { PlanDetailModal } from './paymentplans';
 import { askText } from './askdialog';
-import { ContactQuickActions } from './contactactions';
+import { PhoneActions } from './contactactions';
 
 const dmy = (v?: unknown) => (v ? new Date(String(v)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
 const MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', bank_transfer: 'Bank transfer', neft: 'NEFT', online: 'Online' };
@@ -108,7 +108,10 @@ export interface EnrolmentColOpts {
    * copy … if I want to see the data of Shane Ali from ERP, how will I see?"  A Phone column of
    * its own, carrying the SAME four quick actions as the lead and student rows
    * (web/src/contactactions.tsx — FB-2026-006 c / FB-2026-058), not a third copy of them.
-   * Off by default so Sale Closure / Fee Management keep the columns they have today.
+   * Off by default: the student profile's Course Enrollment / Fee Management tabs are already
+   * looking at ONE student whose number is on the page, so the column would only repeat it.
+   * Re-opened 11 Dec 2026 — "also do the same things in Sale Closure and Fee Management and
+   * relevant sub module of Finance and Collection" — so Sale Closure now opts IN too.
    */
   showPhone?: boolean;
   /** Opens Live Chat for this number (the CRM's Cloud API number). Omitted = no Cloud button. */
@@ -141,14 +144,7 @@ export function enrolmentCells(e: any, o: EnrolmentColOpts & { actions: ReactNod
     { node: <div><b className="nm">{e.lead_name ?? e.student_name ?? '—'}</b><div className="sub mono">{e.student_id || e.lead_phone || ''}</div></div>, sort: String(e.lead_name ?? '').toLowerCase() },
     // FB-2026-065 — the number beside the name, with call / copy / WhatsApp / WhatsApp Cloud.
     ...(o.showPhone ? [{
-      node: (
-        <div className="phone-acts">
-          <span className="mono">{e.lead_phone ?? '—'}</span>
-          <ContactQuickActions phone={e.lead_phone} whatsapp={e.lead_whatsapp}
-            onWaCloud={o.onWaCloud && (e.lead_whatsapp || e.lead_phone)
-              ? () => o.onWaCloud!(String(e.lead_whatsapp || e.lead_phone))
-              : undefined} />
-        </div>),
+      node: <PhoneActions phone={e.lead_phone} whatsapp={e.lead_whatsapp} onWaCloud={o.onWaCloud} />,
       sort: String(e.lead_phone ?? ''),
     }] as Cell[] : []),
     // S7 (client 4 Sep): the Course column shows the course only — no Branch › Vertical path.

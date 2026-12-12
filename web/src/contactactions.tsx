@@ -87,3 +87,26 @@ export function ContactQuickActions({ phone, whatsapp, onNote, onFlag, flagged, 
     </span>
   );
 }
+
+/**
+ * FB-2026-065 (re-opened 11 Dec 2026) — "also do the same things in Sale Closure and Fee
+ * Management and relevant sub module of Finance and Collection: Fee Invoices | Fee Collection |
+ * Online Payments | Payment Plans | Fee Management."  The number itself plus the four quick
+ * actions, as ONE cell body, so every money screen that names a student shows it identically
+ * instead of each one growing its own copy.
+ */
+export function PhoneActions({ phone, whatsapp, onWaCloud }: {
+  phone?: string | null;
+  whatsapp?: string | null;
+  /** Opens Live Chat on this number (the CRM's Cloud API number). Omitted = no Cloud button. */
+  onWaCloud?: (phone: string) => void;
+}) {
+  const chat = whatsapp || phone;
+  return (
+    <div className="phone-acts" data-testid="phone-actions">
+      <span className="mono">{phone || '—'}</span>
+      <ContactQuickActions phone={phone} whatsapp={whatsapp}
+        onWaCloud={onWaCloud && chat ? () => onWaCloud(String(chat)) : undefined} />
+    </div>
+  );
+}

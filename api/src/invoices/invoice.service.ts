@@ -140,11 +140,18 @@ export class InvoiceService {
               gi.pos_state_name, gi.created_at,
               b.name AS branch_name, v.name AS vertical_name, c.name AS course_name,
               u.name AS counsellor_name,
+              -- FB-2026-065 (re-opened 11 Dec 2026) — "also do the same things in ... Fee
+              -- Invoices": the buyer's number for the row's call / copy / WhatsApp actions. The
+              -- number typed on the invoice itself wins; otherwise the enrolment's student / lead.
+              COALESCE(gi.buyer_phone, l.phone, sp.phone) AS student_phone,
+              COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
               (SELECT count(*) FROM gst_invoice_item ii WHERE ii.invoice_id = gi.id) AS item_count
          FROM gst_invoice gi
          JOIN branch b ON b.id = gi.branch_id
          JOIN vertical v ON v.id = gi.vertical_id
          LEFT JOIN enrolment e ON e.id = gi.enrolment_id
+         LEFT JOIN lead l ON l.id = e.lead_id
+         LEFT JOIN student sp ON sp.id = e.student_profile_id AND sp.deleted_at IS NULL
          LEFT JOIN m_course c ON c.id = (SELECT ii.course_id FROM gst_invoice_item ii WHERE ii.invoice_id = gi.id AND ii.course_id IS NOT NULL LIMIT 1)
          LEFT JOIN "user" u ON u.id = gi.counsellor_id
         WHERE ${where.join(' AND ')}

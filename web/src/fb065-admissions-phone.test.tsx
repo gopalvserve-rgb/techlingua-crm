@@ -96,7 +96,7 @@ describe('FB-2026-065 — the number is a column of its own on Admissions & Enro
 });
 
 describe('FB-2026-065 — the screens that did NOT ask for it are unchanged', () => {
-  it('Sale Closure / Fee Management (no showPhone) keep their columns', () => {
+  it('a list without showPhone keeps its columns (Sale Closure opted in on 12 Dec)', () => {
     const cols = enrolmentColumns({ showBranch: true, showOwner: true });
     expect(cols).not.toContain('Phone & Actions');
     expect(cols[1]).toBe('Student');
