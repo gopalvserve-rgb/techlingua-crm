@@ -122,7 +122,9 @@ interface DocCfg {
   custom_fields: Array<{ label: string; value: string; visible: boolean }>;
   partner: { show: boolean; name: string; text: string };
   footer: { terms: string; note: string; disclaimer: string; show_qr: boolean; show_barcode: boolean; show_generated_at: boolean;
-    signatories: Array<{ label: string; name: string; image: string }>; stamp_img: string };
+    signatories: Array<{ label: string; name: string; image: string }>; stamp_img: string;
+    /** FB-2026-034(d) - how tall a signature prints, and the seal's size and side. */
+    sig_h: number; stamp_w: number; stamp_h: number; stamp_align: 'left' | 'center' | 'right' };
   design: { font_size: number; columns: 1 | 2 | 3; borders: boolean; group_titles: boolean };
 }
 interface TypeDef { type: string; label: string; module: string; source: string; page: string; orientation: string; groups: any[]; default_config: DocCfg }
@@ -520,7 +522,23 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
                   </div>
                 ))}
                 {cfg.footer.signatories.length < 3 ? <button className="btn sm" disabled={ro} onClick={() => setF({ signatories: [...cfg.footer.signatories, { label: 'Authorised Signatory', name: '', image: '' }] })}><Ic k="plus" />Add a signatory</button> : null}
+                {/* FB-2026-034(d) (client, 1 Dec 2026) — "here I will put the signature image …
+                    here I will put the signature seal". The image used to be squeezed into a
+                    fixed box; it now keeps its own shape and this is how much room it gets. */}
+                <Row label="Signature height (pt)" hint="The image keeps its own shape inside this height — it is never stretched.">
+                  <input className="ainp" type="number" min={18} max={90} value={cfg.footer.sig_h} disabled={ro}
+                    data-testid="db-sig-h" onChange={(e) => setF({ sig_h: Number(e.target.value) })} /></Row>
+                <h4 style={{ margin: '14px 0 6px' }}>Stamp / seal</h4>
                 <ImageIn label="Stamp / seal" value={cfg.footer.stamp_img} disabled={ro} onChange={(v) => setF({ stamp_img: v })} testid="db-stamp" />
+                <div className="form-grid">
+                  <Row label="Seal width (pt)"><input className="ainp" type="number" min={24} max={200} value={cfg.footer.stamp_w} disabled={ro}
+                    data-testid="db-stamp-w" onChange={(e) => setF({ stamp_w: Number(e.target.value) })} /></Row>
+                  <Row label="Seal height (pt)"><input className="ainp" type="number" min={24} max={200} value={cfg.footer.stamp_h} disabled={ro}
+                    data-testid="db-stamp-h" onChange={(e) => setF({ stamp_h: Number(e.target.value) })} /></Row>
+                </div>
+                <Row label="Seal position"><select className="ainp" value={cfg.footer.stamp_align} disabled={ro} data-testid="db-stamp-align"
+                  onChange={(e) => setF({ stamp_align: e.target.value as 'left' | 'center' | 'right' })}>
+                  <option value="left">Left of the signature row</option><option value="center">Centre</option><option value="right">Right</option></select></Row>
               </>
             )}
 

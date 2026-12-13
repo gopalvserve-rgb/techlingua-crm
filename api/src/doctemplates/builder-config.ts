@@ -27,6 +27,10 @@ export interface DocConfig {
   footer: {
     terms: string; note: string; disclaimer: string; show_qr: boolean; show_barcode: boolean; show_generated_at: boolean;
     signatories: Array<{ label: string; name: string; image: string }>; stamp_img: string;
+    /** FB-2026-034(d) - the signature and the seal get a PLACE of their own, like the logo box
+     *  did in (a): how tall a signature may print, how big the seal is and which side of the
+     *  signature row it sits on. Both images are FITTED in that space, never stretched. */
+    sig_h: number; stamp_w: number; stamp_h: number; stamp_align: 'left' | 'center' | 'right';
   };
   design: { font_size: number; columns: 1 | 2 | 3; borders: boolean; group_titles: boolean };
 }
@@ -51,6 +55,7 @@ export function defaultDocConfig(type: DocType): DocConfig {
       terms: '', note: '', disclaimer: d.module === 'Certificates' ? 'This certificate can be verified by scanning the QR code.' : '',
       show_qr: d.qr_default, show_barcode: d.barcode_default, show_generated_at: d.page !== 'CARD',
       signatories: d.signatories.map((label) => ({ label, name: '', image: '' })), stamp_img: '',
+      sig_h: 36, stamp_w: 60, stamp_h: 60, stamp_align: 'right',
     },
     design: { font_size: d.page === 'CARD' ? 7 : 9.5, columns: d.page === 'CARD' ? 1 : 2, borders: true, group_titles: d.page !== 'CARD' },
   };
@@ -139,6 +144,10 @@ export function sanitizeDocConfig(type: DocType, raw: unknown): DocConfig {
       show_qr: bool(ft.show_qr, d.footer.show_qr), show_barcode: bool(ft.show_barcode, d.footer.show_barcode),
       show_generated_at: bool(ft.show_generated_at, d.footer.show_generated_at),
       signatories: sigs, stamp_img: image(ft.stamp_img),
+      // FB-2026-034(d) - clamped to something that still fits above the footer rule
+      sig_h: num(ft.sig_h, 18, 90, d.footer.sig_h),
+      stamp_w: num(ft.stamp_w, 24, 200, d.footer.stamp_w), stamp_h: num(ft.stamp_h, 24, 200, d.footer.stamp_h),
+      stamp_align: oneOf(ft.stamp_align, ['left', 'center', 'right'] as const, d.footer.stamp_align),
     },
     design: {
       font_size: num(g.font_size, 6, 13, d.design.font_size), columns: oneOf(Number(g.columns), [1, 2, 3] as const, d.design.columns),

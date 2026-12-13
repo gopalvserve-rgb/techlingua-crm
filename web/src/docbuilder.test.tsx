@@ -22,7 +22,7 @@ const DEF_CFG = {
   branding: { institute_name: '', tagline: '', title: 'FEE RECEIPT', show_logo: true, logo: '', address: '', phone: '', email: '', website: '', header_bg: '#4f46e5', header_text: '#ffffff', accent: '#4f46e5', title_align: 'right' },
   groups: [{ key: 'receipt', title: 'Receipt', visible: true, fields: [{ key: 'receipt_no', label: 'Receipt No.', visible: true }] }],
   tables: [], body: '', custom_fields: [], partner: { show: false, name: '', text: '' },
-  footer: { terms: '', note: '', disclaimer: '', show_qr: false, show_barcode: false, show_generated_at: true, signatories: [], stamp_img: '' },
+  footer: { terms: '', note: '', disclaimer: '', show_qr: false, show_barcode: false, show_generated_at: true, signatories: [], stamp_img: '', sig_h: 36, stamp_w: 60, stamp_h: 60, stamp_align: 'right' },
   design: { font_size: 9.5, columns: 2, borders: true, group_titles: true },
 };
 const CATALOG = { modules: ['Finance', 'Students', 'Academics', 'HR', 'Certificates'], types: [

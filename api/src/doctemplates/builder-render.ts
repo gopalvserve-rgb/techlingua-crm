@@ -35,6 +35,22 @@ const imgBytes = (dataUrl: string): Buffer | null => {
   const m = /^data:image\/(jpeg|png);base64,/.exec(dataUrl);
   return m ? Buffer.from(dataUrl.slice(m[0].length), 'base64') : null;
 };
+/**
+ * Draw an image FITTED inside a box: its own aspect ratio, centred in the space, never stretched.
+ *
+ * FB-2026-034(d) (client, 1 Dec 2026) - "here I will put the signature image ... here I will put
+ * the signature seal". The signature was drawn into a fixed 110x36 and the seal into a fixed
+ * 60x60 SQUARE, both stretched, which is the same thing that made the logo "getting spoiled"
+ * in (a). Everything with a box now goes through here.
+ */
+function fitted(p: PdfPage, bytes: Buffer, x: number, y: number, w: number, h: number, align: 'left' | 'center' | 'right' = 'center'): boolean {
+  const nat = PdfPage.measure(bytes);
+  const sc = nat ? Math.min(w / nat.width, h / nat.height) : 1;
+  const dw = nat ? nat.width * sc : w; const dh = nat ? nat.height * sc : h;
+  const dx = align === 'left' ? x : align === 'right' ? x + (w - dw) : x + (w - dw) / 2;
+  return p.image(bytes, dx, y + (h - dh) / 2, dw, dh);
+}
+
 const MUTED = rgb('#6b7280'); const INK = rgb('#111827'); const RULE = rgb('#d9dbe3'); const SOFT = rgb('#f4f5fb');
 const CARD_W = 153.07; const CARD_H = 242.65;   // CR80 in points
 
@@ -94,10 +110,7 @@ function header(p: PdfPage, cfg: DocConfig, data: DocData, M: number, PW: number
   p.rect(0, 0, PW, H, bg);
   let x = M;
   if (logo) {
-    const nat = PdfPage.measure(logo);
-    const sc = nat ? Math.min(box.w / nat.width, box.h / nat.height) : 1;
-    const lw = nat ? nat.width * sc : box.w; const lh = nat ? nat.height * sc : box.h;
-    const drawn = p.image(logo, box.x + (box.w - lw) / 2, box.y + (box.h - lh) / 2, lw, lh);
+    const drawn = fitted(p, logo, box.x, box.y, box.w, box.h);
     // the text column starts after the logo only while the logo is on the left of the page
     if (drawn && box.x < PW / 2) x = Math.max(M, box.x + box.w + 10);
   }
@@ -209,25 +222,39 @@ function renderSheet(cfg: DocConfig, data: DocData): PdfPage[] {
     ensure(lead * 3); groupTitle('Terms & conditions');
     for (const para of fillDocVars(cfg.footer.terms, data.fields).split(/\n+/)) { ensure(lead); y = p.paragraph(para, M, y, W, { size: fs - 1, color: MUTED, leading: lead * 0.95 }); }
   }
-  // signatures + QR / barcode
-  ensure(110); y += 14;
+  /* SIGNATURES, SEAL + QR / barcode — FB-2026-034(d). The signature image sits in a box of its
+     own height whose BOTTOM edge rests on the signing rule (so a tall signature pushes the band
+     down instead of printing over the line), and the seal has a size and a side of its own. Both
+     are fitted, never stretched. The defaults (36pt signature, a 60pt seal on the right) print
+     exactly where they always have. */
+  const sigH = cfg.footer.sig_h;
+  const stampW = cfg.footer.stamp_w; const stampH = cfg.footer.stamp_h;
+  const stamp = imgBytes(cfg.footer.stamp_img);
+  ensure(Math.max(74 + sigH, stamp ? stampH + 40 : 0)); y += 14;
   const sigs = cfg.footer.signatories.filter((s) => s.label || s.name || s.image);
   const qrSize = cfg.footer.show_qr && data.verify_url ? 74 : 0;
-  const sigW = (W - (qrSize ? qrSize + 16 : 0)) / Math.max(1, sigs.length);
+  const band = W - (qrSize ? qrSize + 16 : 0);
+  const sigW = band / Math.max(1, sigs.length);
+  const ruleY = y + sigH + 8;
   sigs.forEach((s, i) => {
     const x = M + i * sigW;
-    const img = imgBytes(s.image); if (img) p.image(img, x, y, Math.min(110, sigW - 10), 36);
-    p.line(x, y + 44, x + Math.min(150, sigW - 14), y + 44, { color: INK, width: 0.6 });
-    if (s.name) p.text(PdfPage.clip(s.name, sigW - 10, fs), x, y + 56, { size: fs, font: 'Helvetica-Bold' });
-    p.text(PdfPage.clip(s.label, sigW - 10, fs - 1), x, y + (s.name ? 67 : 56), { size: fs - 1, color: MUTED });
+    const img = imgBytes(s.image); if (img) fitted(p, img, x, y, Math.min(140, sigW - 10), sigH, 'left');
+    p.line(x, ruleY, x + Math.min(150, sigW - 14), ruleY, { color: INK, width: 0.6 });
+    if (s.name) p.text(PdfPage.clip(s.name, sigW - 10, fs), x, ruleY + 12, { size: fs, font: 'Helvetica-Bold' });
+    p.text(PdfPage.clip(s.label, sigW - 10, fs - 1), x, ruleY + (s.name ? 23 : 12), { size: fs - 1, color: MUTED });
   });
-  const stamp = imgBytes(cfg.footer.stamp_img);
-  if (stamp) p.image(stamp, M + Math.min(sigs.length, 2) * sigW - 70, y - 6, 60, 60);
+  let stampBottom = 0;
+  if (stamp) {
+    const al = cfg.footer.stamp_align;
+    const sx = al === 'left' ? M : al === 'center' ? M + (band - stampW) / 2 : M + band - stampW;
+    fitted(p, stamp, sx, y - 6, stampW, stampH, al);
+    stampBottom = y - 6 + stampH;
+  }
   if (qrSize) {
     drawQr(p, data.verify_url as string, M + W - qrSize, y - 4, qrSize);
     p.text('Scan to verify', M + W - qrSize, y + qrSize + 4, { size: 6.5, color: MUTED, align: 'center', width: qrSize });
   }
-  y += 84;
+  y = Math.max(ruleY + 40, stampBottom + 8);
   if (cfg.footer.show_barcode && data.barcode) { ensure(40); drawBarcode(p, data.barcode, M, y, 180, 26); y += 40; }
   if (cfg.footer.disclaimer) { ensure(lead); y = p.paragraph(cfg.footer.disclaimer, M, y, W, { size: fs - 1.5, color: MUTED }); }
   // footer line on every page
@@ -287,13 +314,13 @@ function renderCertificate(cfg: DocConfig, data: DocData): PdfPage[] {
   const span = PW - M * 3 - (qr ? qr + 20 : 0);
   sigs.forEach((s, i) => {
     const cx = M * 1.5 + (span / sigs.length) * (i + 0.5);
-    const img = imgBytes(s.image); if (img) p.image(img, cx - 50, by - 34, 100, 32);
+    const img = imgBytes(s.image); if (img) fitted(p, img, cx - 50, by - 2 - cfg.footer.sig_h, 100, cfg.footer.sig_h);
     p.line(cx - 70, by, cx + 70, by, { color: INK, width: 0.6 });
     if (s.name) p.text(s.name, cx - 90, by + 12, { size: 9, font: 'Helvetica-Bold', align: 'center', width: 180 });
     p.text(s.label, cx - 90, by + (s.name ? 23 : 12), { size: 8, color: MUTED, align: 'center', width: 180 });
   });
   const stamp = imgBytes(cfg.footer.stamp_img);
-  if (stamp) p.image(stamp, PW / 2 - 30, by - 50, 60, 60);
+  if (stamp) fitted(p, stamp, PW / 2 - cfg.footer.stamp_w / 2, by - 50, cfg.footer.stamp_w, cfg.footer.stamp_h);
   if (qr) { drawQr(p, data.verify_url as string, PW - M * 1.5 - qr, by - 40, qr); p.text('Scan to verify', PW - M * 1.5 - qr, by + 34, { size: 6.5, color: MUTED, align: 'center', width: qr }); }
   if (cfg.footer.disclaimer) p.text(PdfPage.clip(cfg.footer.disclaimer, PW - M * 4, 7), 0, PH - M * 0.5 - 14, { size: 7, color: MUTED, align: 'center', width: PW });
   return [p];
@@ -359,7 +386,7 @@ function renderCard(cfg: DocConfig, data: DocData): PdfPage[] {
   if (qr) drawQr(p, data.verify_url as string, PW - M - qr, qrTop, qr);
   if (sig) {
     const sy = sigY;
-    const img = imgBytes(sig.image); if (img) p.image(img, M, sy - 20, 54, 16);
+    const img = imgBytes(sig.image); if (img) fitted(p, img, M, sy - 20, 54, 16, 'left');
     p.line(M, sy, M + 60, sy, { color: INK, width: 0.4 });
     p.text(PdfPage.clip(sig.label, 70, 5), M, sy + 6, { size: 5, color: MUTED });
   }
