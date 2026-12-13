@@ -45,10 +45,11 @@ afterEach(cleanup);
 describe('FB-2026-070 — a word-valued filter can be unticked', () => {
   it('ticks only the value that was clicked, not all of them', async () => {
     const seen: string[][] = [];
+    const last = () => seen[seen.length - 1];
     render(<Harness onValue={(v) => seen.push(v)} />);
     await open();
     fireEvent.mouseDown(row('Partial'));
-    expect(seen.at(-1)).toEqual(['Partial']);                       // the WORD, not NaN
+    expect(last()).toEqual(['Partial']);                       // the WORD, not NaN
     const ticked = screen.getAllByRole('option').filter((r) => r.getAttribute('aria-selected') === 'true');
     expect(ticked).toHaveLength(1);
     expect(within(ticked[0]).getByText('Partial')).toBeTruthy();
@@ -56,27 +57,30 @@ describe('FB-2026-070 — a word-valued filter can be unticked', () => {
 
   it('a second click UNTICKS it — "from here there is no uncheck"', async () => {
     const seen: string[][] = [];
+    const last = () => seen[seen.length - 1];
     render(<Harness onValue={(v) => seen.push(v)} />);
     await open();
     fireEvent.mouseDown(row('Overdue'));
     fireEvent.mouseDown(row('Overdue'));
-    expect(seen.at(-1)).toEqual([]);
+    expect(last()).toEqual([]);
     expect(screen.getAllByRole('option').every((r) => r.getAttribute('aria-selected') === 'false')).toBe(true);
   });
 
   it('several words can be held at once and removed one at a time', async () => {
     const seen: string[][] = [];
+    const last = () => seen[seen.length - 1];
     render(<Harness onValue={(v) => seen.push(v)} />);
     await open();
     fireEvent.mouseDown(row('Paid'));
     fireEvent.mouseDown(row('Unpaid'));
-    expect(seen.at(-1)).toEqual(['Paid', 'Unpaid']);
+    expect(last()).toEqual(['Paid', 'Unpaid']);
     fireEvent.mouseDown(row('Paid'));
-    expect(seen.at(-1)).toEqual(['Unpaid']);
+    expect(last()).toEqual(['Unpaid']);
   });
 
   it('the chip shows the word itself and its × removes just that one', async () => {
     const seen: string[][] = [];
+    const last = () => seen[seen.length - 1];
     render(<Harness onValue={(v) => seen.push(v)} />);
     await open();
     fireEvent.mouseDown(row('Due Soon'));
@@ -84,11 +88,12 @@ describe('FB-2026-070 — a word-valued filter can be unticked', () => {
     const chips = screen.getByTestId('fm-pay').querySelectorAll('.upick-chip');
     expect(Array.from(chips).map((c) => c.querySelector('.upick-chip-nm')!.textContent)).toEqual(['Due Soon', 'Paid']);
     fireEvent.click(screen.getByLabelText('Remove Due Soon'));
-    expect(seen.at(-1)).toEqual(['Paid']);
+    expect(last()).toEqual(['Paid']);
   });
 
   it('a numeric filter (branch, owner, course) still behaves exactly as it did', async () => {
     const seen: number[][] = [];
+    const last = () => seen[seen.length - 1];
     function Numeric() {
       const [v, setV] = useState<number[]>([]);
       return <FilterMulti label="Branch" icon="branch" value={v} testid="fm-branch"
@@ -98,8 +103,8 @@ describe('FB-2026-070 — a word-valued filter can be unticked', () => {
     render(<Numeric />);
     await open('fm-branch');
     fireEvent.mouseDown(row('Vikaspuri'));
-    expect(seen.at(-1)).toEqual([40]);
+    expect(last()).toEqual([40]);
     fireEvent.mouseDown(row('Vikaspuri'));
-    expect(seen.at(-1)).toEqual([]);
+    expect(last()).toEqual([]);
   });
 });
