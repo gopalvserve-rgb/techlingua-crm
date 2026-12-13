@@ -44,6 +44,42 @@ export function shortCourseKey(name: unknown): string {
   return s && s !== k ? s : '';
 }
 
+/**
+ * THE COURSE INSIDE THE MESSAGE — FB-2026-053 (client, 7 Dec 2026) and FB-2026-066 (11 Dec, him
+ * chasing it): "this is the campaign BCL webform, Insta webform … it fills up the form from
+ * [my website], then it is integrated through webhook. Details are coming today, but THIS COURSE
+ * IS NOT COMING … why is this course not coming? Then display the course here as well." On 11 Dec
+ * he found where it does arrive: "it is in the lead's ACTIVITY — lead capture … English language".
+ *
+ * His two live webforms (capture_channel 41 "BCL Webform" and 43 "Insta Webform") post an
+ * IndiaMART-shaped payload with NO course field at all:
+ *     {"MOBILE":"…","SENDER_NAME":"Kanak","SENDER_EMAIL":"…","QUERY_MESSAGE":"German Language"}
+ *     {"MOBILE":"…","SENDER_NAME":"Rajeev Giri","SENDER_EMAIL":"…","QUERY_MESSAGE":" | Course: SAP FICO"}
+ * QUERY_MESSAGE is the enquiry MESSAGE, so the course he typed landed in the lead's note and its
+ * activity row — never in `course`. This reads it back out of the message:
+ *
+ *   · a segment that LABELS it — "Course: SAP FICO", "Program - German" — always counts;
+ *   · otherwise a short segment that ends in a course word ("German Language", "Spoken English
+ *     Classes") counts as the course the enquiry is about.
+ *
+ * Anything else (a real sentence, "please call me") is left alone — it stays the note, as now.
+ * What comes back is still only TEXT: it goes through the same master lookup / custom-name
+ * matching as a course any other channel sends, so an unmatched one shows as "Lead said: …" and
+ * links itself the moment the course (or a custom name for it) exists.
+ */
+const COURSE_WORD = /\b(languages?|courses?|class(?:es)?|training|programs?|programmes?|diplomas?)\s*$/i;
+export function courseFromMessage(message: unknown): string | null {
+  const segments = String(message ?? '').split(/[|\r\n]+/).map((x) => x.trim()).filter(Boolean);
+  for (const seg of segments) {
+    const m = /^(?:course|programme|program|interested\s*in)\s*[:\-–]\s*(.+)$/i.exec(seg);
+    if (m && m[1].trim()) return m[1].trim().slice(0, 200);
+  }
+  for (const seg of segments) {
+    if (seg.length <= 60 && COURSE_WORD.test(seg) && !/[.?!]/.test(seg)) return seg.slice(0, 200);
+  }
+  return null;
+}
+
 /** meta.aliases may be an array or a comma / newline separated string. */
 export function courseAliases(meta: Record<string, unknown> | null | undefined): string[] {
   const a = meta?.aliases;

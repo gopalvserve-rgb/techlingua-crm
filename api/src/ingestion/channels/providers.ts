@@ -1,4 +1,5 @@
 import { IngestPayload } from '../ingestion.types';
+import { courseFromMessage } from '../../courses/course-match';
 
 /**
  * THE PROVIDER REGISTRY — the generic seam behind every lead-capture channel.
@@ -503,6 +504,13 @@ export function pairsToPayload(
     if (g && (out as Record<string, unknown>)[g] == null) (out as Record<string, unknown>)[g] = v;
   }
   if (!out.full_name && (first || last)) out.full_name = [first, last].filter(Boolean).join(' ').trim();
+  // FB-2026-053 / FB-2026-066 — his website forms post no course field: the course he typed is
+  // inside the enquiry MESSAGE ("German Language", " | Course: SAP FICO"), which is why it only
+  // ever showed up in the lead's note and activity. Read it back out, without touching the note.
+  if (out.course == null && out.note != null) {
+    const fromMsg = courseFromMessage(out.note);
+    if (fromMsg) out.course = fromMsg;
+  }
   if (Object.keys(custom).length) out.custom_fields = custom;
   return out;
 }
