@@ -335,7 +335,10 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
       setRendering(true);
       try {
         const res = await fetch('/api/doc-builder/preview', { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${getToken()}` },
-          body: JSON.stringify({ doc_type: type.type, config: cfg, ref_id: previewRef || undefined }) });
+          // FB-2026-068(a) — the template's own scope travels with the preview so sample data
+          // prints the SELECTED vertical's name, address, phone and logo, not the sample institute
+          body: JSON.stringify({ doc_type: type.type, config: cfg, ref_id: previewRef || undefined,
+            branch_id: meta.branch_id || undefined, vertical_id: meta.vertical_id || undefined }) });
         if (!res.ok) throw new Error(`Preview failed (${res.status})`);
         const url = URL.createObjectURL(await res.blob());
         if (dead) { URL.revokeObjectURL(url); return; }
@@ -344,7 +347,9 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
       } catch (e) { if (!dead) toast((e as Error).message, true); } finally { if (!dead) setRendering(false); }
     }, 600);
     return () => { dead = true; clearTimeout(timer); };
-  }, [cfgKey, previewRef]); // eslint-disable-line react-hooks/exhaustive-deps
+    // FB-2026-068(a) — re-render when the branch / vertical it applies to changes, so picking
+    // "Insta VKP" shows Insta's own identity straight away
+  }, [cfgKey, previewRef, meta.branch_id, meta.vertical_id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (lastUrl.current) URL.revokeObjectURL(lastUrl.current); }, []);
 
   const ro = !can('doctemplate.manage');

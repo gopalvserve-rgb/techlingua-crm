@@ -17,18 +17,25 @@ const s = (v: unknown) => (v == null ? '' : String(v));
 const num = (v: unknown) => (v == null || v === '' ? null : Number(v));
 const MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', online: 'Online transfer', bank: 'Bank transfer' };
 
-/** The issuing institute: the vertical is the brand; the branch is where you walk in. */
-async function institute(db: Db, branchId: unknown, verticalId: unknown): Promise<Record<string, string>> {
+/**
+ * The issuing institute: the vertical is the brand; the branch is where you walk in.
+ *
+ * FB-2026-068(a) (client, 11 Dec 2026) — "its CALLBACK NUMBER is used in automation; this is the
+ * phone number that should be printed there". A vertical set up for SMS has `callback_phone` and
+ * often nothing in `phone`, so the receipt printed the branch's number (or none). The vertical's
+ * own number still wins; its callback number is the next best thing, ahead of the branch's.
+ */
+export async function institute(db: Db, branchId: unknown, verticalId: unknown): Promise<Record<string, string>> {
   const r = await db.one(
     `SELECT o.name AS org_name, b.name AS branch_name, b.address AS b_address, b.contact_number AS b_phone, b.email AS b_email, b.gstin AS b_gstin,
-            v.name AS vertical_name, v.display_name, v.billing_address, v.phone AS v_phone, v.email AS v_email, v.gstin AS v_gstin
+            v.name AS vertical_name, v.display_name, v.billing_address, v.phone AS v_phone, v.callback_phone AS v_callback, v.email AS v_email, v.gstin AS v_gstin
        FROM organisation o
        LEFT JOIN branch b ON b.id = $1::bigint
        LEFT JOIN vertical v ON v.id = $2::bigint
       ORDER BY o.id LIMIT 1`, [num(branchId), num(verticalId)]);
   return {
     institute_name: s(r?.display_name || r?.vertical_name || r?.org_name), branch_name: s(r?.branch_name), vertical_name: s(r?.vertical_name),
-    institute_address: s(r?.billing_address || r?.b_address), institute_phone: s(r?.v_phone || r?.b_phone), institute_email: s(r?.v_email || r?.b_email),
+    institute_address: s(r?.billing_address || r?.b_address), institute_phone: s(r?.v_phone || r?.v_callback || r?.b_phone), institute_email: s(r?.v_email || r?.b_email),
     institute_gstin: s(r?.v_gstin || r?.b_gstin),
   };
 }

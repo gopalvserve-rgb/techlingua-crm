@@ -77,7 +77,10 @@ export class DocBuilderController {
   /** Preview a draft design as a PDF (sample data, or a real record). */
   @Post('preview') @RequirePermission('doctemplate.manage')
   async preview(@Body() dto: any, @Res() res: Response) {
-    const buf = await this.svc.preview(dto?.doc_type, dto?.config, dto?.ref_id ? Number(dto.ref_id) : null);
+    // FB-2026-068(a) - the template's own branch / vertical, so a sample-data preview prints
+    // THAT vertical's identity instead of the built-in sample institute
+    const buf = await this.svc.preview(dto?.doc_type, dto?.config, dto?.ref_id ? Number(dto.ref_id) : null,
+      { branch_id: dto?.branch_id, vertical_id: dto?.vertical_id });
     sendPdf(res, buf, `preview-${dto?.doc_type ?? 'document'}`);
   }
 

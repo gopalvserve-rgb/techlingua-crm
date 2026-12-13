@@ -5,7 +5,7 @@ import { StorageService } from '../storage/storage.service';
 import { config as appConfig } from '../config';
 import { DOC_TYPES, DocType, MODULES, docTypeDef } from './builder-catalog';
 import { DocConfig, defaultDocConfig, sanitizeDocConfig } from './builder-config';
-import { loadDocData, sampleDocData } from './builder-data';
+import { institute, loadDocData, sampleDocData } from './builder-data';
 import { DocData, renderDoc } from './builder-render';
 
 /**
@@ -27,6 +27,8 @@ const ACTIONS = ['created', 'cloned', 'edited', 'submitted', 'approved', 'reject
 type AuditAction = (typeof ACTIONS)[number];
 
 const todayIst = () => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+/** JPEG or PNG — the two the PDF writer can embed. */
+const isImage = (b: Buffer) => (b[0] === 0xff && b[1] === 0xd8) || (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47);
 const n = (v: unknown) => (v === undefined || v === null || String(v).trim() === '' ? null : Number(v));
 
 @Injectable()
@@ -268,7 +270,10 @@ export class DocBuilderService {
       const v = await this.db.one<any>(`SELECT logo_r2_key FROM vertical WHERE id = $1`, [verticalId]);
       if (!v?.logo_r2_key) return null;
       const o = await this.storage.getObject(String(v.logo_r2_key));
-      return o.body && o.body[0] === 0xff && o.body[1] === 0xd8 ? o.body : null;
+      // FB-2026-068(a) - a vertical whose logo is a PNG used to be dropped here and the document
+      // fell back to the template's own logo, so "this is not calling the vertical" was true of
+      // the logo as well. The PDF writer has read PNG (with its transparency) since FB-034(a).
+      return o.body && isImage(o.body) ? o.body : null;
     } catch { return null; }
   }
 
@@ -333,8 +338,19 @@ export class DocBuilderService {
     return { buffer: renderDoc(type, cfg, data), template_id: templateId, version_id: versionId };
   }
 
-  /** Preview a draft config: on a real record when `refId` is given, else on sample data. */
-  async preview(type: DocType, rawConfig: unknown, refId?: number | null): Promise<Buffer> {
+  /**
+   * Preview a draft config: on a real record when `refId` is given, else on sample data.
+   *
+   * FB-2026-068(a) (client, 11 Dec 2026) — "we have selected Insta VKP … this is not calling the
+   * vertical … where did the British language come from?" It came from HERE: with no record
+   * picked the preview printed `sampleDocData`, whose institute is hard-coded
+   * "British College of Language" at Vikaspuri. A template scoped to a branch / vertical now
+   * previews with THAT vertical's own identity — display name, address, phone (its callback
+   * number when it has no other), email, GSTIN and logo — so the blank-means-the-vertical
+   * fallback shows what it will actually print.
+   */
+  async preview(type: DocType, rawConfig: unknown, refId?: number | null,
+                scope: { branch_id?: unknown; vertical_id?: unknown } = {}): Promise<Buffer> {
     const cfg = sanitizeDocConfig(type, rawConfig);
     if (refId) {
       const loaded = await loadDocData(this.db, type, refId);
@@ -344,7 +360,18 @@ export class DocBuilderService {
       loaded.data.verify_url = `${String(appConfig.webOrigin || '').replace(/\/+$/, '')}/verify/PREVIEW`;
       return renderDoc(type, cfg, loaded.data);
     }
-    return renderDoc(type, cfg, sampleDocData(type));
+    const data = sampleDocData(type);
+    const branchId = n(scope.branch_id); const verticalId = n(scope.vertical_id);
+    if (branchId || verticalId) {
+      try {
+        // every identity field is replaced, blank included: the preview has to show what the
+        // document will really print, not a sample that fills a gap the vertical has not filled
+        const inst = await institute(this.db, branchId, verticalId);
+        for (const [k, v] of Object.entries(inst)) data.fields[k] = v;
+        data.logo = await this.verticalLogo(verticalId);
+      } catch { /* a preview must still render */ }
+    }
+    return renderDoc(type, cfg, data);
   }
 
   /** Records the preview can use, newest first (a picker in the builder). */
