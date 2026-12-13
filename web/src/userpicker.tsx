@@ -14,8 +14,21 @@ import { api } from './api';
 import { Ic } from './icons';
 
 export interface PickUser {
-  id: number; name: string; role_names?: string; branch_names?: string; status?: string;
+  id: number | string; name: string; role_names?: string; branch_names?: string; status?: string;
 }
+
+/**
+ * The identity of an option, as a string.
+ *
+ * FB-2026-070 (Md Alam, 12 Dec 2026) — "the payment status is on sale closure, we have clicked
+ * this, ALL of them are selected, and from here there is NO UNCHECK … then we have to clear all".
+ * Every comparison in here used to be `Number(id)`. The Payment status filter's options are words
+ * ('Paid', 'Partial', …), so each one became `NaN`: a Set of NaN reports `has(NaN)` TRUE, which
+ * ticked every row at once, and `NaN !== NaN` is always true, so removing one never matched and
+ * nothing could be unticked. Comparing as text is the same answer for a numeric id (`String(7)`)
+ * and the right one for a word, and the value the caller gets back is its own id, untouched.
+ */
+const key = (id: unknown) => String(id);
 
 export function UserPicker({ value, onChange, multiple = true, branchId, placeholder, disabled, options, hideBranch }: {
   value: number[];
@@ -43,7 +56,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
   const [loading, setLoading] = useState(false);
   const [active, setActive] = useState(0);
   // names of already-selected ids survive searches/branch switches
-  const [known, setKnown] = useState<Record<number, PickUser>>({});
+  const [known, setKnown] = useState<Record<string, PickUser>>({});
   const root = useRef<HTMLDivElement>(null);
   const inp = useRef<HTMLInputElement>(null);
   const seq = useRef(0);
@@ -58,7 +71,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
       setActive(0);
       setKnown((k) => {
         const next = { ...k };
-        for (const o of options) next[Number(o.id)] = o; // resolve ALL chip names, not just filtered
+        for (const o of options) next[key(o.id)] = o; // resolve ALL chip names, not just filtered
         return next;
       });
       setLoading(false);
@@ -78,7 +91,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
         setActive(0);
         setKnown((k) => {
           const next = { ...k };
-          for (const u of live) next[Number(u.id)] = u;
+          for (const u of live) next[key(u.id)] = u;
           return next;
         });
       })
@@ -96,7 +109,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
 
   // resolve chip names for ids selected before the first dropdown open (edit mode)
   useEffect(() => {
-    if (value.some((id) => !known[id])) fetchUsers('');
+    if (value.some((id) => !known[key(id)])) fetchUsers('');
   }, [value.join(',')]);
 
   useEffect(() => {
@@ -105,14 +118,14 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
     return () => document.removeEventListener('mousedown', onDoc);
   }, []);
 
-  const selected = useMemo(() => new Set(value.map(Number)), [value]);
-  const toggle = (id: number) => {
-    id = Number(id);
+  const selected = useMemo(() => new Set(value.map(key)), [value]);
+  const toggle = (id: number | string) => {
+    const k = key(id);
     if (multiple) {
-      onChange(selected.has(id) ? value.filter((x) => Number(x) !== id) : [...value, id]);
+      onChange(selected.has(k) ? value.filter((x) => key(x) !== k) : [...value, id as number]);
       inp.current?.focus();
     } else {
-      onChange(selected.has(id) ? [] : [id]);
+      onChange(selected.has(k) ? [] : [id as number]);
       setOpen(false); setQ('');
     }
   };
@@ -121,12 +134,14 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
     if (!open && ['ArrowDown', 'Enter'].includes(e.key)) { e.preventDefault(); setOpen(true); return; }
     if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, rows.length - 1)); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
-    else if (e.key === 'Enter') { e.preventDefault(); if (rows[active]) toggle(Number(rows[active].id)); }
+    else if (e.key === 'Enter') { e.preventDefault(); if (rows[active]) toggle(rows[active].id); }
     else if (e.key === 'Escape') { setOpen(false); }
     else if (e.key === 'Backspace' && !q && value.length) { onChange(value.slice(0, -1)); }
   };
 
-  const chipName = (id: number) => known[id]?.name ?? options?.find((o) => Number(o.id) === id)?.name ?? `User #${id}`;
+  // a word-id filter (Payment status) has no name to look up — it IS the name
+  const chipName = (id: number | string) =>
+    known[key(id)]?.name ?? options?.find((o) => key(o.id) === key(id))?.name ?? (Number.isFinite(Number(id)) ? `User #${id}` : String(id));
 
   return (
     <div className={`upick ${disabled ? 'dis' : ''}`} ref={root}>
@@ -134,13 +149,13 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
         <Ic k="search" className="upick-mag" />
         <div className="upick-chips">
           {value.map((id) => (
-            <span className="upick-chip" key={id} title={chipName(Number(id))}>
+            <span className="upick-chip" key={key(id)} title={chipName(id)}>
               {/* FB-2026-036 — the name is its own element so a long one can be cut with an
                   ellipsis INSIDE the box instead of pushing the control out of it. */}
-              <span className="upick-chip-nm">{chipName(Number(id))}</span>
+              <span className="upick-chip-nm">{chipName(id)}</span>
               {!disabled && (
-                <button type="button" aria-label={`Remove ${chipName(Number(id))}`}
-                  onClick={(e) => { e.stopPropagation(); onChange(value.filter((x) => Number(x) !== Number(id))); }}>
+                <button type="button" aria-label={`Remove ${chipName(id)}`}
+                  onClick={(e) => { e.stopPropagation(); onChange(value.filter((x) => key(x) !== key(id))); }}>
                   <Ic k="x" />
                 </button>
               )}
@@ -165,10 +180,10 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
           {loading && rows.length === 0 && <div className="upick-empty">Searching…</div>}
           {!loading && rows.length === 0 && <div className="upick-empty">{options ? 'No matches' : 'No users match'}{q ? ` “${q}”` : ''}{!options && branchId ? ' in this branch' : ''}</div>}
           {rows.map((u, i) => {
-            const id = Number(u.id);
-            const sel = selected.has(id);
+            const id = u.id;
+            const sel = selected.has(key(id));
             return (
-              <div key={id} role="option" aria-selected={sel}
+              <div key={key(id)} role="option" aria-selected={sel}
                 className={`upick-row ${i === active ? 'act' : ''} ${sel ? 'sel' : ''}`}
                 onMouseEnter={() => setActive(i)}
                 onMouseDown={(e) => { e.preventDefault(); toggle(id); }}>

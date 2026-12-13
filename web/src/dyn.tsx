@@ -1489,7 +1489,10 @@ export function FilterMulti({ label, icon, value, options, onChange, testid }: {
   options: Array<{ id: number | string; name: string }>;
   onChange: (ids: number[]) => void; testid?: string;
 }) {
-  const opts = useMemo(() => options.map((o) => ({ id: Number(o.id), name: o.name })), [options]);
+  // FB-2026-070 — the ids are NOT coerced to numbers any more: the Payment status filter's are
+  // words ('Paid', 'Partial', …) and Number('Paid') is NaN, which ticked every row at once and
+  // let nothing be unticked. The picker compares them as text, so both kinds work.
+  const opts = useMemo(() => options.map((o) => ({ id: o.id, name: o.name })), [options]);
   return (
     <div className="fmulti" data-testid={testid ?? `fm-${label.toLowerCase()}`}>
       <span className="fmulti-lbl"><Ic k={icon} />{label}</span>
