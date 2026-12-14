@@ -9,10 +9,13 @@ import { backfillLeadCourseTextFromNote, rematchLeadCourses } from './course-mat
  * show the course in the note and the activity — if you want us to fill the Course box on those as
  * well, say the word and we will do it."
  *
- * The leads that arrived before the fix have the course in their NOTE and nothing in `course_text`,
- * so `rematchLeadCourses` (which reads `course_text`) could never reach them. The backfill reads the
- * note with the SAME `courseFromMessage` the live ingestion uses and fills `course_text`; the
- * existing rematch then links whatever matches a master row.
+ * The leads that arrived before the fix have the course only in the note on their **`create`
+ * activity** — "it is in the lead's ACTIVITY — lead capture … English language" — and nothing in
+ * `course_text`, so `rematchLeadCourses` (which reads `course_text`) could never reach them. There
+ * is no `note` column on `lead` at all; that was found by running the backfill's dry run against the
+ * live database, which is why the SELECT is pinned here. The backfill reads that activity with the
+ * SAME `courseFromMessage` the live ingestion uses and fills `course_text`; the existing rematch
+ * then links whatever matches a master row.
  */
 const leadRow = (id: number, note: string | null, over: Record<string, unknown> = {}) =>
   ({ id: String(id), note, branch_id: '40', vertical_id: '38', ...over });
@@ -68,14 +71,24 @@ describe('FB-2026-053 (re-open) — filling the Course box on the leads already 
     expect(sql).not.toContain('course_id =');
   });
 
-  it('only unlinked, text-less, noted, live leads are even selected', async () => {
+  it('reads the CAPTURE activity only, and only unlinked, text-less, live leads', async () => {
     const seen: string[] = [];
     const db = { query: async (sql: string) => { seen.push(sql.replace(/\s+/g, ' ')); return []; } };
     await backfillLeadCourseTextFromNote(db as any);
-    expect(seen[0]).toContain('course_id IS NULL');
-    expect(seen[0]).toContain("COALESCE(course_text, '') = ''");
-    expect(seen[0]).toContain("COALESCE(note, '') <> ''");
-    expect(seen[0]).toContain('deleted_at IS NULL');
+    expect(seen[0]).toContain('FROM lead_activity a');
+    expect(seen[0]).toContain("a.type = 'create'");          // the lead-capture row, not a typed note
+    expect(seen[0]).toContain('l.course_id IS NULL');
+    expect(seen[0]).toContain("COALESCE(l.course_text, '') = ''");
+    expect(seen[0]).toContain('l.deleted_at IS NULL');
+  });
+
+  it("a note somebody typed later is never read — only the capture's own", async () => {
+    // the fake db returns rows for the capture join; a 'note' activity must not reach the function
+    const seen: string[] = [];
+    const db = { query: async (sql: string) => { seen.push(sql.replace(/\s+/g, ' ')); return []; } };
+    await backfillLeadCourseTextFromNote(db as any);
+    expect(seen[0]).not.toMatch(/a\.type\s*(=|IN)\s*'note'/);
+    expect(seen[0]).toMatch(/LIMIT 1/);                       // one capture note per lead, the earliest
   });
 
   it('dryRun reports exactly what it would fill and writes nothing', async () => {

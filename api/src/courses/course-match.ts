@@ -142,13 +142,16 @@ type Db = { query: (sql: string, params?: unknown[]) => Promise<any[]> };
  * at the end of the 13 Dec answer ("the webform leads already in the system still show the course in
  * the note and the activity — if you want us to fill the Course box on those as well, say the word").
  *
- * The leads that arrived BEFORE the fix never got `course_text` either: the course was sitting only
- * in their note. This reads it back out of the note they already carry, using the very same
- * `courseFromMessage` the live ingestion now uses, and writes it to `course_text` —
- * `rematchLeadCourses` below then links the ones that match a master row, exactly as it does for a
- * lead arriving today. It is additive and reversible by its nature:
+ * The leads that arrived BEFORE the fix never got `course_text` either: the course is sitting only
+ * in the enquiry message, which the capture writes as the note on the lead's **`create` activity** —
+ * "it is in the lead's ACTIVITY — lead capture … English language", which is exactly where he found
+ * it. (There is no `note` column on `lead`; the message has always lived on that activity row.)
+ * This reads it back out with the very same `courseFromMessage` the live ingestion now uses and
+ * writes it to `course_text` — `rematchLeadCourses` below then links the ones that match a master
+ * row, exactly as it does for a lead arriving today. It is additive and narrow:
  *   · only leads with NO course picked and NO course text — a course a person chose is never touched;
- *   * the NOTE is never modified, and no row is deleted or created;
+ *   · only the `create` activity is read, never a later note somebody typed;
+ *   · the activity row itself is never modified, and no row is deleted or created;
  *   · a note that is a real sentence yields nothing and the lead is left exactly as it is.
  * `dryRun` returns what it WOULD fill and writes nothing.
  */
@@ -156,10 +159,13 @@ export async function backfillLeadCourseTextFromNote(
   db: Db, opts: { dryRun?: boolean } = {},
 ): Promise<{ examined: number; filled: Array<{ id: number; note: string; course_text: string }> }> {
   const leads = await db.query(
-    `SELECT id, note FROM lead
-      WHERE course_id IS NULL AND COALESCE(course_text, '') = ''
-        AND COALESCE(note, '') <> '' AND deleted_at IS NULL
-      ORDER BY id`,
+    `SELECT l.id, la.note
+       FROM lead l
+       JOIN LATERAL (SELECT a.note FROM lead_activity a
+                      WHERE a.lead_id = l.id AND a.type = 'create' AND COALESCE(a.note, '') <> ''
+                      ORDER BY a.occurred_at, a.id LIMIT 1) la ON true
+      WHERE l.course_id IS NULL AND COALESCE(l.course_text, '') = '' AND l.deleted_at IS NULL
+      ORDER BY l.id`,
   ) as Array<{ id: string; note: string }>;
   const filled: Array<{ id: number; note: string; course_text: string }> = [];
   for (const l of leads) {
