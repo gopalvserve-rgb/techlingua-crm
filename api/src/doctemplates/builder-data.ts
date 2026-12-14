@@ -24,6 +24,17 @@ const MODE: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', c
  * phone number that should be printed there". A vertical set up for SMS has `callback_phone` and
  * often nothing in `phone`, so the receipt printed the branch's number (or none). The vertical's
  * own number still wins; its callback number is the next best thing, ahead of the branch's.
+ *
+ * FB-2026-072 (client, 13 Dec 2026) — "this address is coming here, from where it is coming from,
+ * we have not put it anywhere. This is a second floor Vikas Puri … this address is blank. It is
+ * written here, blank equal to the vertical billing address … now see, this comes in vertical.
+ * Insta, no, this is a billing address, blank. There is nothing here, then where is it coming
+ * from." From the BRANCH: his Insta VKP vertical has no billing address of its own, so the header
+ * quietly borrowed Vikaspuri branch's ("A 11 2nd Floor Vikaspuri") — a different brand's address
+ * on an Insta Infotech receipt, and not what the field promises. When a vertical is chosen the
+ * address IS that vertical's billing address, blank included; the branch's address is used only
+ * for a document that has no vertical at all. (The phone and email keep the branch as a last
+ * resort — that is FB-2026-068(a) above, and he did not ask for those to change.)
  */
 export async function institute(db: Db, branchId: unknown, verticalId: unknown): Promise<Record<string, string>> {
   const r = await db.one(
@@ -35,7 +46,8 @@ export async function institute(db: Db, branchId: unknown, verticalId: unknown):
       ORDER BY o.id LIMIT 1`, [num(branchId), num(verticalId)]);
   return {
     institute_name: s(r?.display_name || r?.vertical_name || r?.org_name), branch_name: s(r?.branch_name), vertical_name: s(r?.vertical_name),
-    institute_address: s(r?.billing_address || r?.b_address), institute_phone: s(r?.v_phone || r?.v_callback || r?.b_phone), institute_email: s(r?.v_email || r?.b_email),
+    institute_address: s(num(verticalId) ? r?.billing_address : r?.b_address),
+    institute_phone: s(r?.v_phone || r?.v_callback || r?.b_phone), institute_email: s(r?.v_email || r?.b_email),
     institute_gstin: s(r?.v_gstin || r?.b_gstin),
   };
 }

@@ -432,7 +432,10 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
                 <Toggle on={cfg.branding.show_logo} disabled={ro} onChange={(v) => setB({ show_logo: v })} label="Show logo (blank = the vertical's logo)" />
                 <ImageIn label="Logo" value={cfg.branding.logo} disabled={ro} onChange={(v) => setB({ logo: v })} testid="db-logo" />
                 <LogoBox cfg={cfg.branding} disabled={ro} onChange={(patch) => setB(patch)} />
-                <Row label="Address" hint="Blank = the vertical's billing address"><input className="ainp" value={cfg.branding.address} disabled={ro} onChange={(e) => setB({ address: e.target.value })} /></Row>
+                {/* FB-2026-072 — "this address is blank … then where is it coming from?" The hint
+                    now names the one place it comes from, and says what happens when that is empty
+                    too (nothing is printed — the branch's address is no longer borrowed). */}
+                <Row label="Address" hint="Blank = this vertical's billing address (Administration › Verticals). Empty there too = no address printed"><input className="ainp" value={cfg.branding.address} disabled={ro} onChange={(e) => setB({ address: e.target.value })} /></Row>
                 <div className="form-grid">
                   <Row label="Phone"><input className="ainp" value={cfg.branding.phone} disabled={ro} onChange={(e) => setB({ phone: e.target.value })} /></Row>
                   <Row label="Email"><input className="ainp" value={cfg.branding.email} disabled={ro} onChange={(e) => setB({ email: e.target.value })} /></Row>
