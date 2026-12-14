@@ -30,13 +30,15 @@ export interface PickUser {
  */
 const key = (id: unknown) => String(id);
 
-export function UserPicker({ value, onChange, multiple = true, branchId, placeholder, disabled, options, hideBranch }: {
+export function UserPicker({ value, onChange, multiple = true, branchId, verticalId, placeholder, disabled, options, hideBranch }: {
   value: number[];
   onChange: (ids: number[]) => void;
   /** false = single-select (conditional rules' assign-to) */
   multiple?: boolean;
   /** narrows the offered users to one branch (campaign's branch by default) */
   branchId?: number;
+  /** FB-2026-067 — narrows further to one vertical inside that branch (the Reassign dialogs). */
+  verticalId?: number;
   placeholder?: string;
   disabled?: boolean;
   /**
@@ -82,6 +84,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
     const params = new URLSearchParams();
     if (query.trim()) params.set('q', query.trim());
     if (branchId) params.set('branch_id', String(branchId));
+    if (verticalId) params.set('vertical_id', String(verticalId));
     const qs = params.toString();
     api.get<PickUser[]>(`/users${qs ? `?${qs}` : ''}`)
       .then((list) => {
@@ -105,7 +108,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
     if (!open) return;
     const t = setTimeout(() => fetchUsers(q), q && !options ? 220 : 0);
     return () => clearTimeout(t);
-  }, [open, q, branchId, options]);
+  }, [open, q, branchId, verticalId, options]);
 
   // resolve chip names for ids selected before the first dropdown open (edit mode)
   useEffect(() => {
@@ -178,7 +181,7 @@ export function UserPicker({ value, onChange, multiple = true, branchId, placeho
       {open && !disabled && (
         <div className="upick-drop" role="listbox">
           {loading && rows.length === 0 && <div className="upick-empty">Searching…</div>}
-          {!loading && rows.length === 0 && <div className="upick-empty">{options ? 'No matches' : 'No users match'}{q ? ` “${q}”` : ''}{!options && branchId ? ' in this branch' : ''}</div>}
+          {!loading && rows.length === 0 && <div className="upick-empty">{options ? 'No matches' : 'No users match'}{q ? ` “${q}”` : ''}{!options && (verticalId || branchId) ? (verticalId ? ' in this vertical' : ' in this branch') : ''}</div>}
           {rows.map((u, i) => {
             const id = u.id;
             const sel = selected.has(key(id));

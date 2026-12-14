@@ -7,7 +7,8 @@ import { ResolvedScope } from '../rbac/rbac.types';
 export class UsersController {
   constructor(private readonly users: UsersService) {}
 
-  /** UAT filters: ?q= (name/email) &role_id= &role=<name> &branch_id= &status=active|disabled — all scope-safe. */
+  /** UAT filters: ?q= (name/email) &role_id= &role=<name> &branch_id= &vertical_id= &status=active|disabled — all scope-safe.
+   *  FB-2026-067 — vertical_id is the pair to branch_id, for the Reassign dialogs' user picker. */
   @Get()
   @RequirePermission('user.read')
   list(
@@ -15,6 +16,7 @@ export class UsersController {
     @Query('q') q?: string, @Query('role_id') roleId?: string, @Query('role') role?: string,
     @Query('branch_id') branchId?: string, @Query('status') status?: string,
     @Query('role_ids') roleIds?: string | string[], @Query('branch_ids') branchIds?: string | string[],
+    @Query('vertical_id') verticalId?: string, @Query('vertical_ids') verticalIds?: string | string[],
   ) {
     const nums = (v?: string | string[]): number[] | undefined => {
       if (v == null) return undefined;
@@ -27,8 +29,10 @@ export class UsersController {
       role_id: roleId ? Number(roleId) : undefined,
       role: role || undefined,
       branch_id: branchId ? Number(branchId) : undefined,
+      vertical_id: verticalId ? Number(verticalId) : undefined,
       role_ids: nums(roleIds),
       branch_ids: nums(branchIds),
+      vertical_ids: nums(verticalIds),
       status: status as 'active' | 'disabled' | undefined,
     });
   }

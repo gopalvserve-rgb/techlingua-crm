@@ -67,6 +67,52 @@ function TransferTargetPicker({ value, onChange }: {
   );
 }
 
+/**
+ * FB-2026-067 (Arman Khan, 11 Dec 2026) — the Branch + Vertical pair above a REASSIGN dialog's
+ * user box:
+ *
+ *   "if you are clicking on Reassign, then the user is not showing it … suppose I have 40-50
+ *    users, 40-50 users will show it here. So apply such a filtration here, that the user should
+ *    select branch-wise or vertical-wise … 10 users have access to Delhi branch, rest have access
+ *    to Mumbai … find any user, select that particular branch, then select vertical, then the
+ *    user will see it … like we have done in this, look, in the transfer option … just put two,
+ *    branch and vertical."
+ *
+ * The same two selects, read from the same reference data and cascading the same way as
+ * `TransferTargetPicker` above — Vertical waits for its Branch — so Reassign behaves like the
+ * Transfer dialog he is comparing it to. The narrowing is applied SERVER-SIDE
+ * (`GET /users?branch_id=&vertical_id=`), which is what makes it right for a user assigned to
+ * more than one branch; picking a Branch again clears the Vertical and the chosen user, because
+ * neither is necessarily inside the new one.
+ */
+export type UserScope = { branch?: number; vertical?: number };
+
+export function ReassignScopeFilters({ value, onChange }: { value: UserScope; onChange: (v: UserScope) => void }) {
+  const ref = useRef_();
+  const verticals = ref.verticals.filter((v) => !value.branch || Number(v.branch_id) === value.branch);
+  return (
+    <div className="form-grid">
+      <div className="fld">
+        <label>Branch <span className="fhint">narrows the users offered below</span></label>
+        <select className="ainp" aria-label="Filter by branch" data-testid="reassign-branch" value={value.branch ?? ''}
+          onChange={(e) => onChange({ branch: e.target.value ? Number(e.target.value) : undefined })}>
+          <option value="">All branches</option>
+          {ref.branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+      </div>
+      <div className="fld">
+        <label>Vertical</label>
+        <select className="ainp" aria-label="Filter by vertical" data-testid="reassign-vertical" disabled={!value.branch}
+          value={value.vertical ?? ''}
+          onChange={(e) => onChange({ branch: value.branch, vertical: e.target.value ? Number(e.target.value) : undefined })}>
+          <option value="">{value.branch ? 'All verticals in this branch' : 'Pick a branch first…'}</option>
+          {verticals.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 /** Single-lead transfer modal. */
 export function LeadTransferModal({ leadId, leadName, onDone, onClose }: { leadId: number; leadName?: string; onDone: () => void; onClose: () => void }) {
   const [v, setV] = useState<TransferValue>({ owner_mode: 'keep' });
@@ -140,6 +186,8 @@ export function BulkReassignModal({ ids, onDone, onClose }: { ids: number[]; onD
   // lead's Activities row, next to who moved it and from which counsellor to which.
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  // FB-2026-067 — Branch + Vertical narrow the user list, as on the Transfer dialog.
+  const [uscope, setUscope] = useState<UserScope>({});
   const target = to[0];
   const go = async () => {
     if (!target) return;
@@ -158,8 +206,10 @@ export function BulkReassignModal({ ids, onDone, onClose }: { ids: number[]; onD
           <div className="empty-note" style={{ fontSize: 12, padding: '2px 2px 10px', textAlign: 'left' }}>
             Reassign the <b>{ids.length}</b> selected lead{ids.length === 1 ? '' : 's'} to one user. Only active, in-scope users are offered; out-of-scope leads are skipped.
           </div>
+          <ReassignScopeFilters value={uscope} onChange={(v) => { setUscope(v); setTo([]); }} />
           <div className="fld"><label>Reassign to</label>
-            <UserPicker value={to} onChange={setTo} multiple={false} placeholder="Search a user…" />
+            <UserPicker value={to} onChange={setTo} multiple={false} branchId={uscope.branch} verticalId={uscope.vertical}
+              placeholder={uscope.branch ? 'Search a user in this branch…' : 'Search a user…'} />
           </div>
           <div className="fld"><label htmlFor="bulk-reassign-note">Notes <span className="fhint">why these leads are moving — shown in each lead&apos;s Activities</span></label>
             <textarea id="bulk-reassign-note" className="ainp" rows={3} data-testid="bulk-reassign-note"

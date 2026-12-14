@@ -13,7 +13,7 @@ import { PhoneInput } from './phonefield';
 import { copyToClipboard } from './contactactions';
 import { Avatar, TempBadge } from './renderer';
 import { DuplicatePanel } from './mergemodal';
-import { LeadTransferModal } from './leadtransfer';
+import { LeadTransferModal, ReassignScopeFilters, UserScope } from './leadtransfer';
 import { ConvertStudentModal } from './convertstudent';
 import { toast, useRef_, Named, selectableUsers } from './refdata';
 
@@ -935,7 +935,31 @@ function ReassignModal({ lead, users, onClose, onDone }:
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<Activity[] | null>(null);
-  const options = selectableUsers(users, lead.owner_id).filter((u) => Number(u.id) !== Number(lead.owner_id));
+  /**
+   * FB-2026-067 (Arman Khan, 11 Dec 2026) — "if you are clicking on Reassign, then the user is not
+   * showing it … suppose I have 40-50 users … apply such a filtration here, that the user should
+   * select branch-wise or vertical-wise … like we have done in the TRANSFER option. Just put two,
+   * branch and vertical."
+   *
+   * The same pair the Transfer dialog has (ReassignScopeFilters, shared from leadtransfer.tsx).
+   * The narrowing is done by the SERVER (`GET /users?branch_id=&vertical_id=`, an EXISTS over the
+   * user's active assignments), never by the single branch id on the cached reference row — a
+   * counsellor assigned to two branches has to be findable under both. With no branch chosen the
+   * dialog offers the whole in-scope list exactly as before.
+   */
+  const [uscope, setUscope] = useState<UserScope>({});
+  const [scoped, setScoped] = useState<Named[] | null>(null);
+  useEffect(() => {
+    if (!uscope.branch) { setScoped(null); return; }
+    let dead = false;
+    const p = new URLSearchParams({ branch_id: String(uscope.branch) });
+    if (uscope.vertical) p.set('vertical_id', String(uscope.vertical));
+    api.get<Named[]>(`/users?${p.toString()}`)
+      .then((rows) => { if (!dead) setScoped(rows ?? []); })
+      .catch(() => { if (!dead) setScoped([]); });
+    return () => { dead = true; };
+  }, [uscope.branch, uscope.vertical]);
+  const options = selectableUsers(scoped ?? users, lead.owner_id).filter((u) => Number(u.id) !== Number(lead.owner_id));
   useEffect(() => {
     api.get<Activity[]>(`/leads/${lead.id}/activities`)
       .then((rows) => setHistory((rows ?? []).filter((a) => a.type === 'assign')))
@@ -960,10 +984,12 @@ function ReassignModal({ lead, users, onClose, onDone }:
             <label>Current Lead Counsellor</label>
             <div className="ainp" style={{ color: 'var(--text-dim)', background: 'var(--surface-3)' }}>{lead.owner_name || 'Unassigned'}</div>
           </div>
+          {/* FB-2026-067 — Branch + Vertical, the pair the Transfer dialog has. */}
+          <ReassignScopeFilters value={uscope} onChange={(v) => { setUscope(v); setOwnerId(undefined); }} />
           <div className="fld">
             <label>Reassign to <span className="star">*</span><span className="fhint">active users in your scope</span></label>
             <select className="ainp" aria-label="Reassign to" value={ownerId ?? ''} onChange={(e) => setOwnerId(e.target.value ? Number(e.target.value) : undefined)}>
-              <option value="">Select a user…</option>
+              <option value="">{options.length ? 'Select a user…' : uscope.branch ? 'No users in this branch / vertical' : 'Select a user…'}</option>
               {options.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           </div>

@@ -12,9 +12,12 @@ export interface UserListFilters {
   role_id?: number;
   branch_id?: number;
   status?: 'active' | 'disabled';
+  /** FB-2026-067 — narrow the offered users to a VERTICAL, the pair to branch_id. */
+  vertical_id?: number;
   // Multi-select (client, Aug 2026): OR within a filter -> EXISTS ... IN (...); singular kept.
   role_ids?: number[];
   branch_ids?: number[];
+  vertical_ids?: number[];
   /** filter to users who hold a role by NAME (e.g. ?role=Trainer) — case-insensitive,
    *  matches "has at least one active assignment with that role". Used by the batch
    *  Trainer/Faculty picker so only Trainer-role users are offered. */
@@ -48,6 +51,15 @@ export function buildUserFilters(f: UserListFilters, params: unknown[]): string 
   if (branchIds.length) {
     const ph = branchIds.map((v) => { params.push(v); return `$${params.length}`; });
     sql += ` AND EXISTS (SELECT 1 FROM user_assignment fb WHERE fb.user_id = u.id AND fb.is_active AND fb.branch_id IN (${ph.join(',')}))`;
+  }
+  // FB-2026-067 (Arman Khan, 11 Dec 2026) — "suppose I have 50 users … 10 users have access to
+  // Delhi branch, rest have access to Mumbai … select that particular branch, then select
+  // vertical, then the user will see it." Same EXISTS shape as branch, so a user assigned to
+  // several verticals is found by any of them (not just the first assignment on the row).
+  const verticalIds = ids(f.vertical_id, f.vertical_ids);
+  if (verticalIds.length) {
+    const ph = verticalIds.map((v) => { params.push(v); return `$${params.length}`; });
+    sql += ` AND EXISTS (SELECT 1 FROM user_assignment fv WHERE fv.user_id = u.id AND fv.is_active AND fv.vertical_id IN (${ph.join(',')}))`;
   }
   if (f.status) {
     if (!['active', 'disabled'].includes(f.status)) throw new BadRequestException('invalid status filter');
