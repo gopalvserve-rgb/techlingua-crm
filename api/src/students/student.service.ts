@@ -2422,6 +2422,14 @@ export class StudentService {
               e.discount_scope, e.discount_approval_status, e.discount_requested_minor, e.discount_cap_minor,
               e.payment_plan, e.start_date, e.created_at,
               e.branch_id, e.vertical_id,
+              -- FB-2026-069 — the exam fee was never selected here, so the Course Enrollment list's
+              -- Exam Fee column (FB-2026-047) printed a dash on every row while Fee Management
+              -- showed the same ₹1,000 uncollected. Same three figures as the Fee Management query.
+              COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor,
+              (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0))::bigint AS total_payable_minor,
+              COALESCE((SELECT sum(fr4.amount_minor) FROM fee_receipt fr4
+                          WHERE fr4.enrolment_id = e.id AND fr4.deleted_at IS NULL
+                            AND fr4.purpose = 'exam_fee'), 0)::bigint AS exam_paid_minor,
               e.course_status, e.course_status_reason, e.course_status_last_attendance_date,
               e.course_status_effective_date, e.course_status_outstanding_minor,
               e.course_status_approved_by, e.course_status_changed_by, e.course_status_changed_at,
@@ -2454,9 +2462,16 @@ export class StudentService {
       // column in the Course Enrollment section; the standalone Fee Management screen already shows it.
       const paidMinor = Number(e.paid_minor ?? 0);
       const netMinor = Number(e.net_fee_minor ?? 0);
-      const outstandingMinor = Math.max(0, netMinor - paidMinor);
+      // FB-2026-069 — the Due Fee is net fee + EXAM fee − paid, exactly as the Fee Management
+      // dues list, the Admissions & Enrolment balance and the printed receipt all compute it.
+      // Leaving the exam fee out made this one list disagree with every other screen.
+      const examMinor = Number(e.exam_fee_minor ?? 0);
+      const outstandingMinor = Math.max(0, netMinor + examMinor - paidMinor);
       return {
         ...e,
+        exam_fee_minor: examMinor,
+        exam_paid_minor: Number(e.exam_paid_minor ?? 0),
+        total_payable_minor: netMinor + examMinor,
         paid_minor: paidMinor,
         outstanding_minor: outstandingMinor,
         // Branch > Vertical > Course breadcrumb for THIS enrolment (client feedback).

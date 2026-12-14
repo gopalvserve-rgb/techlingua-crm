@@ -131,7 +131,11 @@ export function enrolmentColumns(o: EnrolmentColOpts = {}): string[] {
     ...(o.showPhone ? ['Phone & Actions'] : []),
     'Course', 'Level(s)', 'Batch',
     ...(o.showBranch ? ['Branch', 'Vertical'] : []),
-    'Enrolment Date', 'Gross Fee', 'Discount', 'Net Fee', 'Paid', 'Balance', 'Next Due', 'Last Payment', 'Payment Plan',
+    // FB-2026-069 — 'Exam Fee' sits between Net Fee and Paid, the same place and the same name it
+    // already has on the profile's Course Enrollment / Fee Management lists (FB-2026-047). The
+    // Balance is net fee + exam fee − paid, so a row without it cannot be made to add up: gross
+    // 20,500 / net 20,500 and a balance of 21,500, with the ₹1,000 exam fee printed nowhere.
+    'Enrolment Date', 'Gross Fee', 'Discount', 'Net Fee', 'Exam Fee', 'Paid', 'Balance', 'Next Due', 'Last Payment', 'Payment Plan',
     'Payment Status', 'Enrolment Status',
     ...(o.showOwner ? ['Counsellor'] : []),
     ...(o.showOrigin ? ['Origin'] : []),
@@ -147,6 +151,7 @@ export function discountLabel(e: any): ReactNode {
 
 export function enrolmentCells(e: any, o: EnrolmentColOpts & { actions: ReactNode }): Cell[] {
   const bal = Number(e.balance_minor ?? 0);
+  const exam = Number(e.exam_fee_minor ?? 0);
   return [
     { node: <b className="mono">{e.enrolment_no}</b>, sort: e.enrolment_no },
     { node: <div><b className="nm">{e.lead_name ?? e.student_name ?? '—'}</b><div className="sub mono">{e.student_id || e.lead_phone || ''}</div></div>, sort: String(e.lead_name ?? '').toLowerCase() },
@@ -164,8 +169,16 @@ export function enrolmentCells(e: any, o: EnrolmentColOpts & { actions: ReactNod
     { mono: fmtINR(Number(e.gross_fee_minor ?? e.fee_minor ?? 0)) },
     { node: discountLabel(e), sort: Number(e.discount_minor ?? 0) },
     { mono: fmtINR(Number(e.net_fee_minor ?? 0)) },
+    // FB-2026-069 — the exam fee, and named again under the Balance it is part of (the same two
+    // places the Course Enrollment list prints it). A dash when the course carries none.
+    { node: exam > 0 ? <span className="mono">{fmtINR(exam)}</span> : <span className="sub">—</span>, sort: exam },
     { mono: fmtINR(Number(e.paid_minor ?? 0)) },
-    { node: <b className="mono" style={{ color: bal > 0 ? 'var(--rose, #be123c)' : 'var(--green, #15803d)' }}>{fmtINR(bal)}</b>, sort: bal },
+    { node: (
+        <>
+          <b className="mono" style={{ color: bal > 0 ? 'var(--rose, #be123c)' : 'var(--green, #15803d)' }}>{fmtINR(bal)}</b>
+          {exam > 0 ? <div className="sub" style={{ fontSize: 10 }}>incl. {fmtINR(exam)} exam fee</div> : null}
+        </>
+      ), sort: bal },
     { node: e.next_due_date
         ? <span><span className="mono">{dmy(e.next_due_date)}</span>{e.next_due_minor != null ? <div className="sub mono">{fmtINR(Number(e.next_due_minor))}</div> : null}</span>
         : <span className="sub">—</span>, sort: e.next_due_date ?? '' },
@@ -191,6 +204,8 @@ export function enrolmentCsvRow(e: any) {
     discount: (Number(e.discount_minor ?? 0) / 100).toFixed(2),
     discount_type: e.discount_scope === 'level' ? 'per level' : e.discount_type === 'percent' ? `${e.discount_value}%` : e.discount_type || '',
     net_fee: (Number(e.net_fee_minor ?? 0) / 100).toFixed(2),
+    // FB-2026-069 — the export carries the exam fee too, or the exported Balance cannot be checked.
+    exam_fee: (Number(e.exam_fee_minor ?? 0) / 100).toFixed(2),
     paid: (Number(e.paid_minor ?? 0) / 100).toFixed(2), balance: (Number(e.balance_minor ?? 0) / 100).toFixed(2),
     next_due: e.next_due_date ? dmy(e.next_due_date) : '', payment_plan: e.plan_label ?? PLAN_WORDS[String(e.payment_plan)] ?? e.payment_plan ?? '',
     payment_status: e.payment_status || '',
