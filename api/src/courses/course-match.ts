@@ -138,6 +138,45 @@ export function lookupCourse(map: Map<string, number>, raw: unknown): number | n
 type Db = { query: (sql: string, params?: unknown[]) => Promise<any[]> };
 
 /**
+ * FB-2026-053, RE-OPENED 14 Dec 2026 — "yes do it and fill the course as well", answering the offer
+ * at the end of the 13 Dec answer ("the webform leads already in the system still show the course in
+ * the note and the activity — if you want us to fill the Course box on those as well, say the word").
+ *
+ * The leads that arrived BEFORE the fix never got `course_text` either: the course was sitting only
+ * in their note. This reads it back out of the note they already carry, using the very same
+ * `courseFromMessage` the live ingestion now uses, and writes it to `course_text` —
+ * `rematchLeadCourses` below then links the ones that match a master row, exactly as it does for a
+ * lead arriving today. It is additive and reversible by its nature:
+ *   · only leads with NO course picked and NO course text — a course a person chose is never touched;
+ *   * the NOTE is never modified, and no row is deleted or created;
+ *   · a note that is a real sentence yields nothing and the lead is left exactly as it is.
+ * `dryRun` returns what it WOULD fill and writes nothing.
+ */
+export async function backfillLeadCourseTextFromNote(
+  db: Db, opts: { dryRun?: boolean } = {},
+): Promise<{ examined: number; filled: Array<{ id: number; note: string; course_text: string }> }> {
+  const leads = await db.query(
+    `SELECT id, note FROM lead
+      WHERE course_id IS NULL AND COALESCE(course_text, '') = ''
+        AND COALESCE(note, '') <> '' AND deleted_at IS NULL
+      ORDER BY id`,
+  ) as Array<{ id: string; note: string }>;
+  const filled: Array<{ id: number; note: string; course_text: string }> = [];
+  for (const l of leads) {
+    const text = courseFromMessage(l.note);
+    if (!text) continue;
+    filled.push({ id: Number(l.id), note: String(l.note), course_text: text });
+    if (opts.dryRun) continue;
+    await db.query(
+      `UPDATE lead SET course_text = $1, updated_at = now()
+        WHERE id = $2 AND course_id IS NULL AND COALESCE(course_text, '') = ''`,
+      [text, Number(l.id)],
+    );
+  }
+  return { examined: leads.length, filled };
+}
+
+/**
  * Link every lead that still has no course but kept the source's course text to the Course master
  * row it now matches (after a course or one of its custom names was added). Returns how many leads
  * were linked. Never overwrites a course a user already picked.
