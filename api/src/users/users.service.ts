@@ -59,7 +59,13 @@ export function buildUserFilters(f: UserListFilters, params: unknown[]): string 
   const verticalIds = ids(f.vertical_id, f.vertical_ids);
   if (verticalIds.length) {
     const ph = verticalIds.map((v) => { params.push(v); return `$${params.length}`; });
-    sql += ` AND EXISTS (SELECT 1 FROM user_assignment fv WHERE fv.user_id = u.id AND fv.is_active AND fv.vertical_id IN (${ph.join(',')}))`;
+    // An assignment that names a BRANCH but no vertical covers every vertical in that branch —
+    // without this, picking a vertical empties the list for exactly the people who work across
+    // the whole branch (on the live data, Najafgarh's four users), which is the "the user is not
+    // showing" he filed in the first place.
+    sql += ` AND EXISTS (SELECT 1 FROM user_assignment fv WHERE fv.user_id = u.id AND fv.is_active`
+        + ` AND (fv.vertical_id IN (${ph.join(',')})`
+        + ` OR (fv.vertical_id IS NULL AND fv.branch_id IN (SELECT vb.branch_id FROM vertical vb WHERE vb.id IN (${ph.join(',')})))))`;
   }
   if (f.status) {
     if (!['active', 'disabled'].includes(f.status)) throw new BadRequestException('invalid status filter');

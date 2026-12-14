@@ -25,6 +25,19 @@ describe('FB-2026-067 — GET /users can be narrowed to a vertical', () => {
     expect(params).toEqual([39]);
   });
 
+  /**
+   * Found by the live read-only check, not by a unit test: on his own data branch Najafgarh
+   * offered 4 users and vertical BCL NJF offered NONE, because those four are assigned to the
+   * branch with no vertical named. Picking the vertical would have emptied the picker for exactly
+   * the people who cover the whole branch — the same "the user is not showing" he filed.
+   */
+  it('a branch-level assignment (no vertical named) covers every vertical in that branch', () => {
+    const params: unknown[] = [];
+    const sql = buildUserFilters({ vertical_id: 39 }, params);
+    expect(sql).toContain('fv.vertical_id IS NULL');
+    expect(sql).toContain('SELECT vb.branch_id FROM vertical vb WHERE vb.id IN ($1)');
+  });
+
   it('branch and vertical compose — Delhi ∩ that vertical', () => {
     const params: unknown[] = [];
     const sql = buildUserFilters({ branch_id: 40, vertical_id: 39 }, params);
