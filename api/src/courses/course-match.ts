@@ -81,7 +81,10 @@ export function courseFromMessage(message: unknown): string | null {
   const segments = String(message ?? '').split(/[|\r\n]+/).map((x) => x.trim()).filter(Boolean);
   for (const seg of segments) {
     const m = /^(?:course|programme|program|interested\s*in)\s*[:\-–]\s*(.+)$/i.exec(seg);
-    if (m && m[1].trim()) return m[1].trim().slice(0, 200);
+    // A labelled value is trusted — but it has to be a NAME. Three of his live leads post
+    // "| Course: 0" (the form's empty value), which would have shown as "Lead said: 0" on the
+    // lead and in the Course column. A course name always has at least one letter in it.
+    if (m && m[1].trim() && /\p{L}/u.test(m[1])) return m[1].trim().slice(0, 200);
   }
   for (const seg of segments) {
     if (seg.length <= 60 && COURSE_WORD.test(seg) && !/[.?!]/.test(seg) && !NOT_A_COURSE.test(seg)) return seg.slice(0, 200);

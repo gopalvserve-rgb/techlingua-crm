@@ -157,3 +157,20 @@ describe('FB-2026-053 — a sentence about a course is not a course', () => {
     expect(courseFromMessage('Course: How to Learn German')).toBe('How to Learn German');
   });
 });
+
+/**
+ * Also found in the live dry run: three of his leads post "| Course: 0" — the website form's empty
+ * value. Labelled or not, a course has to be a NAME; "Lead said: 0" helps nobody.
+ */
+describe('FB-2026-053 — a labelled value still has to be a name', () => {
+  it('"Course: 0" and other letterless values are not a course', () => {
+    expect(courseFromMessage('| Course: 0')).toBeNull();
+    expect(courseFromMessage('Course: -')).toBeNull();
+    expect(courseFromMessage('Course: 123')).toBeNull();
+  });
+
+  it('a real labelled course with digits in it still comes through', () => {
+    expect(courseFromMessage('| Course: SAP S/4HANA FICO')).toBe('SAP S/4HANA FICO');
+    expect(courseFromMessage('Course: Level 2 German')).toBe('Level 2 German');
+  });
+});
