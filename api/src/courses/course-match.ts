@@ -68,6 +68,15 @@ export function shortCourseKey(name: unknown): string {
  * links itself the moment the course (or a custom name for it) exists.
  */
 const COURSE_WORD = /\b(languages?|courses?|class(?:es)?|training|programs?|programmes?|diplomas?)\s*$/i;
+/**
+ * Words that mean the segment is a SENTENCE about a course, not the name of one. Found on the live
+ * data while dry-running the FB-2026-053 backfill, before anything was written: lead 73's enquiry
+ * message is "no need any course" — it ends in "course", it is short and it has no full stop, so the
+ * unlabelled branch below read it as the course the enquiry was about. A course is never called
+ * "no need any course". Only the UNLABELLED branch is guarded: a segment the form labels
+ * ("Course: …") is always trusted, because the client's own form put that label there.
+ */
+const NOT_A_COURSE = /\b(no|not|dont|don't|none|any|need|needed|want|wanted|please|kindly|call|callback|enquiry|enquire|inquiry|fees?|price|cost|when|how|why|interested)\b/i;
 export function courseFromMessage(message: unknown): string | null {
   const segments = String(message ?? '').split(/[|\r\n]+/).map((x) => x.trim()).filter(Boolean);
   for (const seg of segments) {
@@ -75,7 +84,7 @@ export function courseFromMessage(message: unknown): string | null {
     if (m && m[1].trim()) return m[1].trim().slice(0, 200);
   }
   for (const seg of segments) {
-    if (seg.length <= 60 && COURSE_WORD.test(seg) && !/[.?!]/.test(seg)) return seg.slice(0, 200);
+    if (seg.length <= 60 && COURSE_WORD.test(seg) && !/[.?!]/.test(seg) && !NOT_A_COURSE.test(seg)) return seg.slice(0, 200);
   }
   return null;
 }

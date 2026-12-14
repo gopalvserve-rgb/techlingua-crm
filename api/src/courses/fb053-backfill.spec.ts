@@ -1,4 +1,4 @@
-import { backfillLeadCourseTextFromNote, rematchLeadCourses } from './course-match';
+import { backfillLeadCourseTextFromNote, courseFromMessage, rematchLeadCourses } from './course-match';
 
 /**
  * FB-2026-053, RE-OPENED by the client on 14 Dec 2026 with one line:
@@ -124,5 +124,36 @@ describe('FB-2026-053 (re-open) — filling the Course box on the leads already 
     await expect(rematchLeadCourses(db as any)).resolves.toBe(1);   // Spanish links, Klingon does not
     expect((store[5] as any).linked).toBe(7);
     expect((store[6] as any).linked).toBeUndefined();               // stays "Lead said: Klingon Language"
+  });
+});
+
+/**
+ * Found on the live data while dry-running the backfill, before anything was written: of the 140
+ * leads it would fill, one was wrong — lead 73's enquiry message is "no need any course". It ends in
+ * "course", it is short and it has no full stop, so the unlabelled branch read it as a course name.
+ * A sentence ABOUT a course is not the name of one.
+ */
+describe('FB-2026-053 — a sentence about a course is not a course', () => {
+  const cases: Array<[string, string | null]> = [
+    ['no need any course', null],
+    ['not interested in any course', null],
+    ['please call me about the course', null],
+    ['what are the fees for this course', null],
+    ['I want a German course', null],
+    ['German Language', 'German Language'],
+    ['Spoken English Classes', 'Spoken English Classes'],
+    ['Diploma in French Language', 'Diploma in French Language'],
+    ['Advanced Diploma', 'Advanced Diploma'],
+  ];
+  for (const [note, expected] of cases) {
+    it(`${JSON.stringify(note)} -> ${JSON.stringify(expected)}`, () => {
+      expect(courseFromMessage(note)).toBe(expected);
+    });
+  }
+
+  it('a LABELLED course is still trusted even when it reads like a sentence', () => {
+    // the client's own form put the label there, so it is the course whatever words follow
+    expect(courseFromMessage(' | Course: Advanced Excel With GenAI')).toBe('Advanced Excel With GenAI');
+    expect(courseFromMessage('Course: How to Learn German')).toBe('How to Learn German');
   });
 });
