@@ -327,8 +327,11 @@ export class InvoiceService {
     if (gi.status !== 'draft') throw new BadRequestException(`${gi.invoice_no || 'This invoice'} is already ${gi.status}.`);
     if (!gi.seller_gstin) throw new BadRequestException('Set the GSTIN on this invoice\u2019s Vertical (Administration \u203a Verticals \u203a Edit) or its Branch before issuing a tax invoice.');
     // the published invoice design this invoice is issued with — stamped, so republishing a
-    // template later never changes an issued invoice (client 5 Nov 2026)
-    const tplVersion = this.invoiceTemplates ? await this.invoiceTemplates.versionForBranch(gi.branch_id ? Number(gi.branch_id) : null) : null;
+    // template later never changes an issued invoice (client 5 Nov 2026). FB-2026-034 (f): the
+    // vertical's own design wins over the branch's, the same way the document builder resolves.
+    const tplVersion = this.invoiceTemplates
+      ? await this.invoiceTemplates.versionForScope(gi.branch_id ? Number(gi.branch_id) : null, gi.vertical_id ? Number(gi.vertical_id) : null)
+      : null;
     const out = await this.db.tx(async (c) => {
       const invoiceNo = await this.numbering.allocate('invoice', { branch_id: Number(gi.branch_id), vertical_id: Number(gi.vertical_id) }, c);
       await c.query(

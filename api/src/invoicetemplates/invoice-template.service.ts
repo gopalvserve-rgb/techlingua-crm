@@ -6,7 +6,7 @@ import { renderInvoiceTemplate } from './template-render';
 
 /**
  * FEE INVOICE TEMPLATE BUILDER (client 5 Nov 2026) — templates, versions, publishing, defaults
- * per branch, and rendering. The client's rules, as implemented:
+ * per branch and vertical, and rendering. The client's rules, as implemented:
  *   1. an issued invoice is immutable → it is stamped with the template VERSION it was issued
  *      with (gst_invoice.template_version_id) and always renders with that version;
  *   2. editing a template never changes issued invoices → edits go to the draft config; only
@@ -14,8 +14,11 @@ import { renderInvoiceTemplate } from './template-render';
  *   3. every published version is kept (version history, restore);
  *   4. publishing / editing needs settings.update (controller);
  *   5. numbering and amounts stay with the finance module — a template only lays them out.
- * Resolution for a new invoice: the published DEFAULT template of the invoice's branch, else the
- * published global default, else the built-in layout (unchanged from before this feature).
+ * Resolution for a new invoice (FB-2026-034 (f), 15 Dec 2026 — "the same thing for the fee
+ * INVOICE, not only the receipt"): the published DEFAULT template of the invoice's VERTICAL, else
+ * of its branch, else the published global default, else the built-in layout. A template with no
+ * vertical still covers its whole branch, which is what every template written before migration
+ * 147 means, so nothing already published changes what it prints.
  */
 @Injectable()
 export class InvoiceTemplateService {
@@ -28,7 +31,8 @@ export class InvoiceTemplateService {
 
   async list() {
     return this.db.query<any>(
-      `SELECT t.id, t.name, t.branch_id, b.name AS branch_name, t.is_default, t.status, t.updated_at,
+      `SELECT t.id, t.name, t.branch_id, b.name AS branch_name, t.vertical_id, vt.name AS vertical_name,
+              t.is_default, t.status, t.updated_at,
               t.config->>'layout' AS layout, u.name AS updated_by_name,
               v.version_no AS published_version_no, v.published_at,
               (SELECT count(*) FROM invoice_template_version x WHERE x.template_id = t.id) AS versions,
@@ -37,21 +41,31 @@ export class InvoiceTemplateService {
               (v.id IS NOT NULL AND v.config <> t.config) AS has_unpublished_changes
          FROM invoice_template t
          LEFT JOIN branch b ON b.id = t.branch_id
+         LEFT JOIN vertical vt ON vt.id = t.vertical_id
          LEFT JOIN "user" u ON u.id = t.updated_by
          LEFT JOIN invoice_template_version v ON v.id = t.published_version_id
         WHERE t.deleted_at IS NULL
-        ORDER BY t.is_default DESC, t.branch_id NULLS FIRST, t.id`);
+        ORDER BY t.is_default DESC, t.branch_id NULLS FIRST, t.vertical_id NULLS FIRST, t.id`);
   }
 
   async get(id: number) {
     const t = await this.db.one<any>(
-      `SELECT t.*, b.name AS branch_name, v.version_no AS published_version_no,
+      `SELECT t.*, b.name AS branch_name, vt.name AS vertical_name, v.version_no AS published_version_no,
               (v.id IS NOT NULL AND v.config <> t.config) AS has_unpublished_changes
          FROM invoice_template t LEFT JOIN branch b ON b.id = t.branch_id
+         LEFT JOIN vertical vt ON vt.id = t.vertical_id
          LEFT JOIN invoice_template_version v ON v.id = t.published_version_id
         WHERE t.id = $1::bigint AND t.deleted_at IS NULL`, [id]);
     if (!t) throw new NotFoundException('Invoice template not found');
     return { ...t, config: sanitizeConfig(t.config) };
+  }
+
+  /** FB-2026-034 (f): a vertical must sit under the branch the template is scoped to. */
+  private async validateScope(branchId: number | null, verticalId: number | null) {
+    if (!verticalId) return;
+    const v = await this.db.one<any>(`SELECT branch_id FROM vertical WHERE id = $1::bigint AND deleted_at IS NULL`, [verticalId]);
+    if (!v) throw new BadRequestException('Vertical not found');
+    if (branchId && Number(v.branch_id) !== branchId) throw new BadRequestException('That vertical is not under the chosen branch.');
   }
 
   /** New template: from a layout (professional / minimal / detailed) or a copy of another. */
@@ -59,34 +73,39 @@ export class InvoiceTemplateService {
     const name = String(dto?.name ?? '').trim().slice(0, 120);
     if (!name) throw new BadRequestException('Give the template a name.');
     const branchId = dto?.branch_id ? Number(dto.branch_id) : null;
+    const verticalId = dto?.vertical_id ? Number(dto.vertical_id) : null;
+    await this.validateScope(branchId, verticalId);
     let config: InvoiceTemplateConfig;
     if (dto?.from_id) config = (await this.get(Number(dto.from_id))).config;
     else config = defaultConfig(['minimal', 'detailed'].includes(dto?.layout) ? dto.layout : 'professional');
     const r = await this.db.one<{ id: string }>(
-      `INSERT INTO invoice_template (org_id, name, branch_id, config, created_by, updated_by)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $5) RETURNING id`,
-      [await this.orgId(), name, branchId, JSON.stringify(config), me.id]);
+      `INSERT INTO invoice_template (org_id, name, branch_id, vertical_id, config, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6) RETURNING id`,
+      [await this.orgId(), name, branchId, verticalId, JSON.stringify(config), me.id]);
     return this.get(Number(r!.id));
   }
 
   async duplicate(id: number, me: { id: number }) {
     const t = await this.get(id);
-    return this.create({ name: `Copy of ${t.name}`.slice(0, 120), branch_id: t.branch_id, from_id: id }, me);
+    return this.create({ name: `Copy of ${t.name}`.slice(0, 120), branch_id: t.branch_id, vertical_id: t.vertical_id, from_id: id }, me);
   }
 
-  /** Save the DRAFT (name, branch override, design). Issued invoices are untouched. */
+  /** Save the DRAFT (name, branch / vertical override, design). Issued invoices are untouched. */
   async update(id: number, dto: any, me: { id: number }) {
     const t = await this.get(id);
     const name = dto?.name !== undefined ? String(dto.name).trim().slice(0, 120) : t.name;
     if (!name) throw new BadRequestException('Give the template a name.');
-    const branchId = dto?.branch_id !== undefined ? (dto.branch_id ? Number(dto.branch_id) : null) : t.branch_id;
-    if (t.is_default && String(branchId ?? '') !== String(t.branch_id ?? '')) {
-      throw new BadRequestException('This is the default template for its scope — make another template the default before moving it to a different branch.');
+    const branchId = dto?.branch_id !== undefined ? (dto.branch_id ? Number(dto.branch_id) : null) : (t.branch_id ? Number(t.branch_id) : null);
+    const verticalId = dto?.vertical_id !== undefined ? (dto.vertical_id ? Number(dto.vertical_id) : null) : (t.vertical_id ? Number(t.vertical_id) : null);
+    const moved = String(branchId ?? '') !== String(t.branch_id ?? '') || String(verticalId ?? '') !== String(t.vertical_id ?? '');
+    if (t.is_default && moved) {
+      throw new BadRequestException('This is the default template for its scope — make another template the default before moving it to a different branch or vertical.');
     }
+    await this.validateScope(branchId, verticalId);
     const config = dto?.config !== undefined ? sanitizeConfig(dto.config) : t.config;
     await this.db.query(
-      `UPDATE invoice_template SET name = $2, branch_id = $3, config = $4::jsonb, updated_by = $5, updated_at = now() WHERE id = $1::bigint`,
-      [id, name, branchId, JSON.stringify(config), me.id]);
+      `UPDATE invoice_template SET name = $2, branch_id = $3, vertical_id = $4, config = $5::jsonb, updated_by = $6, updated_at = now() WHERE id = $1::bigint`,
+      [id, name, branchId, verticalId, JSON.stringify(config), me.id]);
     return this.get(id);
   }
 
@@ -103,8 +122,9 @@ export class InvoiceTemplateService {
       await c.query(`UPDATE invoice_template SET status = 'published', published_version_id = $2, updated_by = $3, updated_at = now() WHERE id = $1::bigint`,
         [id, Number(ins.rows[0].id), me.id]);
       const hasDefault = await c.query(
-        `SELECT 1 FROM invoice_template WHERE org_id = $1 AND COALESCE(branch_id, 0) = COALESCE($2::bigint, 0) AND is_default AND deleted_at IS NULL AND id <> $3`,
-        [t.org_id, t.branch_id, id]);
+        `SELECT 1 FROM invoice_template WHERE org_id = $1 AND COALESCE(branch_id, 0) = COALESCE($2::bigint, 0)
+            AND COALESCE(vertical_id, 0) = COALESCE($4::bigint, 0) AND is_default AND deleted_at IS NULL AND id <> $3`,
+        [t.org_id, t.branch_id, id, t.vertical_id]);
       if (!hasDefault.rowCount && !t.is_default) await c.query(`UPDATE invoice_template SET is_default = TRUE WHERE id = $1::bigint`, [id]);
       return { id, version_no: ver };
     });
@@ -121,7 +141,8 @@ export class InvoiceTemplateService {
     const t = await this.get(id);
     if (t.status !== 'published') throw new BadRequestException('Publish this template before making it the default.');
     await this.db.tx(async (c) => {
-      await c.query(`UPDATE invoice_template SET is_default = FALSE WHERE org_id = $1 AND COALESCE(branch_id, 0) = COALESCE($2::bigint, 0) AND is_default`, [t.org_id, t.branch_id]);
+      await c.query(`UPDATE invoice_template SET is_default = FALSE WHERE org_id = $1 AND COALESCE(branch_id, 0) = COALESCE($2::bigint, 0)
+                       AND COALESCE(vertical_id, 0) = COALESCE($3::bigint, 0) AND is_default`, [t.org_id, t.branch_id, t.vertical_id]);
       await c.query(`UPDATE invoice_template SET is_default = TRUE, updated_by = $2, updated_at = now() WHERE id = $1::bigint`, [id, me.id]);
     });
     return { id, is_default: true };
@@ -157,14 +178,25 @@ export class InvoiceTemplateService {
 
   /* ------------------------------------------------------------ rendering */
 
-  /** The published version a NEW invoice of this branch is issued with (null = built-in). */
-  async versionForBranch(branchId: number | null): Promise<{ id: number; config: InvoiceTemplateConfig } | null> {
+  /**
+   * The published version a NEW invoice of this branch / vertical is issued with (null =
+   * built-in). FB-2026-034 (f): the most specific scope wins — the vertical's own template first,
+   * then the branch's, then the organisation's. A template with no vertical still covers every
+   * vertical of its branch, so a template written before migration 147 resolves exactly as before.
+   */
+  async versionForScope(branchId: number | null, verticalId: number | null = null): Promise<{ id: number; config: InvoiceTemplateConfig } | null> {
     const r = await this.db.one<any>(
       `SELECT v.id, v.config FROM invoice_template t JOIN invoice_template_version v ON v.id = t.published_version_id
         WHERE t.deleted_at IS NULL AND t.status = 'published' AND t.is_default
           AND (t.branch_id = $1::bigint OR t.branch_id IS NULL)
-        ORDER BY (t.branch_id IS NULL) ASC LIMIT 1`, [branchId]);
+          AND (t.vertical_id = $2::bigint OR t.vertical_id IS NULL)
+        ORDER BY (t.vertical_id IS NOT NULL) DESC, (t.branch_id IS NOT NULL) DESC LIMIT 1`, [branchId, verticalId]);
     return r ? { id: Number(r.id), config: sanitizeConfig(r.config) } : null;
+  }
+
+  /** @deprecated kept for callers that only know the branch — use versionForScope. */
+  async versionForBranch(branchId: number | null): Promise<{ id: number; config: InvoiceTemplateConfig } | null> {
+    return this.versionForScope(branchId, null);
   }
 
   /**
@@ -177,7 +209,9 @@ export class InvoiceTemplateService {
       const v = await this.db.one<any>(`SELECT config FROM invoice_template_version WHERE id = $1::bigint`, [Number(gi.template_version_id)]);
       return v ? sanitizeConfig(v.config) : null;
     }
-    if (String(gi.status) === 'draft') return (await this.versionForBranch(gi.branch_id ? Number(gi.branch_id) : null))?.config ?? null;
+    if (String(gi.status) === 'draft') {
+      return (await this.versionForScope(gi.branch_id ? Number(gi.branch_id) : null, gi.vertical_id ? Number(gi.vertical_id) : null))?.config ?? null;
+    }
     return null;
   }
 

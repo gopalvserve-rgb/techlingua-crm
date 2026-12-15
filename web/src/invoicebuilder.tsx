@@ -5,7 +5,7 @@
  * edit (what you see is exactly what prints). Right: the properties of the chosen step, with
  * drag-and-drop ordering of sections, fields, fee-table columns and summary rows.
  * Templates are versioned: Save keeps a draft; Publish creates a new version; an invoice keeps the
- * version it was issued with; restore any earlier version; per-branch default templates.
+ * version it was issued with; restore any earlier version; per-branch and per-vertical default templates.
  */
 import { DragEvent, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getToken } from './api';
@@ -40,7 +40,7 @@ const STEPS: Array<{ id: string; n: string; label: string; hint: string }> = [
   { id: 'payment', n: '05', label: 'Payment Section', hint: 'Payment details, bank details and UPI QR' },
   { id: 'footer', n: '06', label: 'Footer & Terms', hint: 'Terms, refund policy, signature and stamp' },
   { id: 'design', n: '07', label: 'Advanced Design', hint: 'Font size, spacing, borders' },
-  { id: 'publish', n: '08', label: 'Preview & Publish', hint: 'Branch, default, publish and version history' },
+  { id: 'publish', n: '08', label: 'Preview & Publish', hint: 'Branch, vertical, default, publish and version history' },
 ];
 const SECTION_LABEL: Record<string, string> = {
   header: 'Branding & header', invoice_info: 'Invoice information', student_info: 'Student information', fee_table: 'Fee breakdown table',
@@ -50,6 +50,15 @@ const SECTION_LABEL: Record<string, string> = {
 const STATUS_BADGE: Record<string, [string, string]> = {
   draft: ['Draft — not published', 'b-gray'], published: ['Published', 'b-green'], unpublished: ['Unpublished', 'b-amber'],
 };
+
+/**
+ * Where a template applies — FB-2026-034 (f): a template is now cut to a branch AND, inside it,
+ * to one vertical, so "Vikaspuri" and "Vikaspuri › Insta Infotech" are two different scopes.
+ */
+export const scopeLabel = (t: { branch_name?: string | null; vertical_name?: string | null } | null | undefined): string =>
+  [t?.branch_name, t?.vertical_name].filter(Boolean).join(' › ') || 'all branches';
+const scopeWords = (t: { branch_name?: string | null; vertical_name?: string | null } | null | undefined): string =>
+  (t?.branch_name || t?.vertical_name) ? ` of ${scopeLabel(t)}` : '';
 
 /* ------------------------------------------------------------ small widgets */
 
@@ -183,6 +192,9 @@ export function InvoiceTemplateBuilder() {
   const [cfg, setCfg] = useState<TplConfig | null>(null);
   const [name, setName] = useState('');
   const [branchId, setBranchId] = useState<string>('');
+  // FB-2026-034 (f) — "the same thing for the fee INVOICE": a template can now be cut to one
+  // vertical inside a branch, exactly as the document builder already allows.
+  const [verticalId, setVerticalId] = useState<string>('');
   const [dirty, setDirty] = useState(false);
   const [step, setStep] = useState('page');
   const [previewWith, setPreviewWith] = useState<string>('sample:intra');
@@ -200,7 +212,9 @@ export function InvoiceTemplateBuilder() {
   const load = async (id: number) => {
     try {
       const t = await api.get<any>(`/invoice-templates/${id}`);
-      setTpl(t); setCfg(t.config); setName(t.name); setBranchId(t.branch_id ? String(t.branch_id) : ''); setDirty(false);
+      setTpl(t); setCfg(t.config); setName(t.name);
+      setBranchId(t.branch_id ? String(t.branch_id) : ''); setVerticalId(t.vertical_id ? String(t.vertical_id) : '');
+      setDirty(false);
     } catch (e) { toast((e as Error).message, true); }
   };
   useEffect(() => { if (selId != null) void load(selId); }, [selId]);
@@ -240,7 +254,9 @@ export function InvoiceTemplateBuilder() {
     if (!tpl || !cfg) return false;
     setBusy(true);
     try {
-      const t = await api.patch<any>(`/invoice-templates/${tpl.id}`, { name, branch_id: branchId ? Number(branchId) : null, config: cfg });
+      const t = await api.patch<any>(`/invoice-templates/${tpl.id}`, {
+        name, branch_id: branchId ? Number(branchId) : null, vertical_id: verticalId ? Number(verticalId) : null, config: cfg,
+      });
       setTpl(t); setCfg(t.config); setDirty(false); list.reload();
       if (!quiet) toast('Draft saved — publish it to use it on new invoices.');
       return true;
@@ -266,12 +282,12 @@ export function InvoiceTemplateBuilder() {
         const note = await askText('What changed in this version? (optional)', '');
         if (note === null) return;
         const r = await api.post<any>(`/invoice-templates/${tpl.id}/publish`, { note: note || undefined });
-        toast(`Version ${r.version_no} published — new invoices${tpl.branch_id ? ` of ${tpl.branch_name}` : ''} use it; issued invoices keep their version.`);
+        toast(`Version ${r.version_no} published — new invoices${scopeWords(tpl)} use it; issued invoices keep their version.`);
       } else if (what === 'unpublish') {
         if (!await askConfirm('Unpublish this template? New invoices fall back to the next default (or the built-in layout). Issued invoices are not affected.')) return;
         await api.post(`/invoice-templates/${tpl.id}/unpublish`, {}); toast('Unpublished.');
       } else if (what === 'default') {
-        await api.post(`/invoice-templates/${tpl.id}/default`, {}); toast(`Now the default invoice template${tpl.branch_id ? ` for ${tpl.branch_name}` : ' (all branches)'}.`);
+        await api.post(`/invoice-templates/${tpl.id}/default`, {}); toast(`Now the default invoice template for ${scopeLabel(tpl)}.`);
       } else {
         if (!await askConfirm(`Delete the template "${tpl.name}"? Issued invoices keep their design.`)) return;
         await api.del(`/invoice-templates/${tpl.id}`); toast('Template deleted.'); setSelId(null); setTpl(null); setCfg(null);
@@ -431,12 +447,19 @@ export function InvoiceTemplateBuilder() {
       );
       case 'publish': return (
         <>
-          <Row label="Applies to" hint="A branch template overrides the global one for that branch's invoices">
-            <select className="ainp" value={branchId} disabled={ro} onChange={(e) => { setBranchId(e.target.value); setDirty(true); }} data-testid="ib-branch">
+          <Row label="Applies to — branch" hint="A branch template overrides the global one for that branch's invoices">
+            <select className="ainp" value={branchId} disabled={ro} onChange={(e) => { setBranchId(e.target.value); setVerticalId(''); setDirty(true); }} data-testid="ib-branch">
               <option value="">All branches (global)</option>
               {(ref.branches ?? []).map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}
             </select>
           </Row>
+          <Row label="Applies to — vertical" hint="Leave this on &quot;All verticals&quot; for a branch-wide design. A vertical template beats the branch one for that vertical's invoices.">
+            <select className="ainp" value={verticalId} disabled={ro} onChange={(e) => { setVerticalId(e.target.value); setDirty(true); }} data-testid="ib-vertical">
+              <option value="">All verticals</option>
+              {(ref.verticals ?? []).filter((v: any) => !branchId || String(v.branch_id) === branchId).map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+          </Row>
+          <div className="sub" style={{ margin: '-4px 0 10px' }}>This design is used for <b>{scopeLabel({ branch_name: (ref.branches ?? []).find((b: any) => String(b.id) === branchId)?.name, vertical_name: (ref.verticals ?? []).find((v: any) => String(v.id) === verticalId)?.name })}</b>. When an invoice matches more than one published default, the most specific wins: vertical, then branch, then all branches.</div>
           <div className="notice" style={{ marginBottom: 10 }}><Ic k="shield" /><div>
             <b>Save draft</b> keeps your changes without affecting any invoice. <b>Publish</b> creates a new version that every invoice
             issued from now on uses{tpl?.is_default ? '' : ' (once this template is the default)'}. An issued invoice always keeps the version it was issued with.
@@ -504,7 +527,7 @@ export function InvoiceTemplateBuilder() {
           <h3 style={{ flex: 1, minWidth: 0 }}><Ic k="doc" />
             {tpl ? <input className="ainp" style={{ maxWidth: 260, fontWeight: 600 }} value={name} disabled={ro} onChange={(e) => { setName(e.target.value); setDirty(true); }} aria-label="Template name" data-testid="ib-name" /> : 'Fee Invoice Builder'}
             {tpl && <span className={`bdg ${(STATUS_BADGE[tpl.status] ?? ['', 'b-gray'])[1]}`} style={{ marginLeft: 8 }}>{(STATUS_BADGE[tpl.status] ?? [tpl.status])[0]}{tpl.published_version_no ? ` · v${tpl.published_version_no}` : ''}</span>}
-            {tpl?.is_default && <span className="bdg b-indigo" style={{ marginLeft: 4 }}>Default{tpl.branch_name ? ` · ${tpl.branch_name}` : ' · all branches'}</span>}
+            {tpl?.is_default && <span className="bdg b-indigo" style={{ marginLeft: 4 }}>Default · {scopeLabel(tpl)}</span>}
             {dirty && <span className="bdg b-amber" style={{ marginLeft: 4 }}>Unsaved changes</span>}
           </h3>
           <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>

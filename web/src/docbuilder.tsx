@@ -223,7 +223,7 @@ export function TemplateManagement() {
           <div className="card-pad">
             {m === 'Finance' ? (
               <div className="tm-doc">
-                <div className="tm-doc-head"><div><b>Fee Invoice</b> <span className="sub">· its own builder (fee table, GST, payment, versions)</span></div>
+                <div className="tm-doc-head"><div><b>Fee Invoice</b> <span className="sub">· its own builder (fee table, GST, payment, versions) · branch-wise and vertical-wise</span></div>
                   <a className="btn sm primary" href={`${location.pathname.replace(/\/[^/]+$/, '')}/invoicebuilder`} data-testid="tpl-open-builder"><Ic k="grid" />Open invoice builder</a></div>
               </div>
             ) : null}
