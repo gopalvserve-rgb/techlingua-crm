@@ -77,10 +77,42 @@ export const paymentStatusCell = (ps?: string): Cell => ({ b: [ps || '—', PAYM
 
 /* ------------------------------------------------------------------ fee cards */
 
-export function FeeCards({ range, origin, tick, onPending }: {
+/**
+ * FB-2026-071 (client, 12 Dec 2026) — "this is all filtration, clickable, you do it … you have
+ * seen the enrolment here … the amount collected, if you click here it has reached the full
+ * detail. How much is the outstanding balance, how much is the over-due amount? … this is not
+ * clickable. Payment due today … make this clickable, filter this data and show it to us."
+ *
+ * The same thing FB-2026-031 did for the Finance Dashboard, with one difference: there the list
+ * behind a number lives on another screen, here it is the table directly under the cards. So a
+ * card does not navigate — it FILTERS the list in place, and clicking it again clears it.
+ *
+ * Each key is the rule that picks exactly the enrolments the number is made of, so the rows under
+ * the card always add up to it.
+ */
+export type FeeCardKey = 'enrolments' | 'booked' | 'collected' | 'outstanding' | 'overdue' | 'due_today' | 'rate' | 'discount';
+
+export const FEE_CARD_RULES: Record<FeeCardKey, { label: string; match: (e: any) => boolean }> = {
+  enrolments: { label: 'every enrolment in this period', match: () => true },
+  booked: { label: 'active enrolments — the fee that is booked', match: (e) => String(e.status) === 'active' },
+  collected: { label: 'enrolments that have received money', match: (e) => Number(e.paid_minor ?? 0) > 0 },
+  outstanding: { label: 'enrolments with a balance still to collect', match: (e) => Number(e.balance_minor ?? 0) > 0 },
+  overdue: { label: 'enrolments with an instalment past its due date', match: (e) => Number(e.overdue_minor ?? 0) > 0 },
+  due_today: { label: 'enrolments with an instalment due today', match: (e) => !!e.next_due_date && String(e.next_due_date).slice(0, 10) === istToday() },
+  rate: { label: 'enrolments carrying a fee — what the rate is worked out on', match: (e) => Number(e.total_payable_minor ?? 0) > 0 },
+  discount: { label: 'enrolments given a discount', match: (e) => Number(e.discount_minor ?? 0) > 0 || Number(e.discount_value ?? 0) > 0 },
+};
+
+/** Today in IST — a due date is an Indian calendar day, never a UTC one (techlingua-ist-date-pitfalls). */
+const istToday = (): string => new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+
+export function FeeCards({ range, origin, tick, onPending, onCard, activeCard }: {
   range: { from?: string; to?: string }; origin?: string; tick?: number;
   /** show the Pending approval card, clickable (Sale Closure → the approval queue) */
   onPending?: () => void;
+  /** FB-2026-071 — a card filters the list underneath. Omitted = the cards stay plain numbers. */
+  onCard?: (key: FeeCardKey) => void;
+  activeCard?: FeeCardKey | null;
 }) {
   const p = new URLSearchParams();
   if (range.from) p.set('from', range.from);
@@ -88,17 +120,25 @@ export function FeeCards({ range, origin, tick, onPending }: {
   if (origin) p.set('origin', origin);
   const { data: s } = useFetch<any>(`/enrolments/fee-cards?${p.toString()}`, [p.toString(), tick ?? 0]);
   const period = range.from || range.to ? `${range.from ? dmy(range.from) : '…'} – ${range.to ? dmy(range.to) : 'today'}` : 'all time';
+  const card = (key: FeeCardKey, lab: string, val: string, ic: string) => ({
+    lab, val, ic,
+    ...(onCard ? {
+      onClick: () => onCard(key),
+      navLabel: activeCard === key ? `${lab}: ${val}. Clear this filter` : `${lab}: ${val}. Show ${FEE_CARD_RULES[key].label}`,
+      tag: activeCard === key ? 'Filtering' : undefined,
+    } : {}),
+  });
   return (
     <div data-testid="fee-cards">
       <Kpis items={[
-        { lab: `Enrolments (${period})`, val: s ? String(s.enrolments_in_range) : '—', ic: 'check' },
-        { lab: `Fees Booked (${period})`, val: s ? fmtINR(s.fees_booked_minor) : '—', ic: 'rupee' },
-        { lab: `Amount Collected (${period})`, val: s ? fmtINR(s.collected_minor) : '—', ic: 'rupee' },
-        { lab: 'Outstanding Balance', val: s ? fmtINR(s.outstanding_minor) : '—', ic: 'clock' },
-        { lab: 'Overdue Amount', val: s ? fmtINR(s.overdue_minor) : '—', ic: 'flag' },
-        { lab: 'Payments Due Today', val: s ? fmtINR(s.due_today_minor) : '—', ic: 'bell' },
-        { lab: 'Collection Rate', val: s ? `${s.collection_rate_pct}%` : '—', ic: 'perf' },
-        { lab: 'Avg Discount', val: s ? `${fmtINR(s.avg_discount_minor)} · ${s.avg_discount_pct}%` : '—', ic: 'tag' },
+        card('enrolments', `Enrolments (${period})`, s ? String(s.enrolments_in_range) : '—', 'check'),
+        card('booked', `Fees Booked (${period})`, s ? fmtINR(s.fees_booked_minor) : '—', 'rupee'),
+        card('collected', `Amount Collected (${period})`, s ? fmtINR(s.collected_minor) : '—', 'rupee'),
+        card('outstanding', 'Outstanding Balance', s ? fmtINR(s.outstanding_minor) : '—', 'clock'),
+        card('overdue', 'Overdue Amount', s ? fmtINR(s.overdue_minor) : '—', 'flag'),
+        card('due_today', 'Payments Due Today', s ? fmtINR(s.due_today_minor) : '—', 'bell'),
+        card('rate', 'Collection Rate', s ? `${s.collection_rate_pct}%` : '—', 'perf'),
+        card('discount', 'Avg Discount', s ? `${fmtINR(s.avg_discount_minor)} · ${s.avg_discount_pct}%` : '—', 'tag'),
         ...(onPending ? [{ lab: 'Pending approval', val: s ? String(s.pending_approval) : '—', ic: 'clock', onClick: onPending, navLabel: 'Open the approval queue' }] : []),
       ]} />
     </div>

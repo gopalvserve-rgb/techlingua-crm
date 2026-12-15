@@ -24,7 +24,7 @@ import { FilterMulti, ScreenCtx } from './dyn';
 import { DOC_ACCEPT, DOC_MAX_FILES, SINGLE_DOCS, docError, fileToDoc, DocumentList } from './documents';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { EnrolmentModal } from './sprint5';
-import { EnrolmentActions, FeeCards, PAYMENT_STATUSES, enrolmentCells, enrolmentColumns, enrolmentCsvRow } from './enrolmentfees';
+import { EnrolmentActions, FEE_CARD_RULES, FeeCardKey, FeeCards, PAYMENT_STATUSES, enrolmentCells, enrolmentColumns, enrolmentCsvRow } from './enrolmentfees';
 
 const STATUS_CELL = (s: string): Cell =>
   ({ b: [s === 'approved' ? 'Approved' : s === 'rejected' ? 'Rejected' : 'Pending',
@@ -260,6 +260,9 @@ function EnrolmentsTab({ origin, showOrigin }: { origin?: 'direct'; showOrigin?:
   const [q, setQ] = useState('');
   const [tick, setTick] = useState(0);
   const [fPay, setFPay] = useState<string[]>([]);
+  // FB-2026-071 — "make this clickable, filter this data and show it to us": the card the
+  // client pressed, which narrows the list below to exactly the enrolments behind that number.
+  const [card, setCard] = useState<FeeCardKey | null>(null);
   const qs = new URLSearchParams();
   if (origin) qs.set('origin', origin);
   if (fStatus) qs.set('status', fStatus);
@@ -277,7 +280,8 @@ function EnrolmentsTab({ origin, showOrigin }: { origin?: 'direct'; showOrigin?:
     (!fV.length || fV.includes(Number(e.vertical_id))) &&
     (!fC.length || fC.includes(Number(e.course_id))) &&
     (!fOwner.length || fOwner.includes(Number(e.counsellor_id))) &&
-    (!fPay.length || fPay.includes(String(e.payment_status))));
+    (!fPay.length || fPay.includes(String(e.payment_status))) &&
+    (!card || FEE_CARD_RULES[card].match(e)));
   // client 4 Sep — the same enrolment columns, colours and actions as Sale Closure / Fee Management
   // FB-2026-065 — plus the student's number and its four quick actions on THIS screen (the client
   // searches for a student from here: "if I want to see the data of Shane Ali from ERP, how will
@@ -294,7 +298,13 @@ function EnrolmentsTab({ origin, showOrigin }: { origin?: 'direct'; showOrigin?:
   const cols = enrolmentColumns(colOpts);
   return (
     <>
-      <FeeCards range={range} origin={origin} tick={tick} />
+      <FeeCards range={range} origin={origin} tick={tick} activeCard={card}
+        onCard={(k) => setCard((cur) => (cur === k ? null : k))} />
+      {card ? (
+        <div className="notice" style={{ marginBottom: 10 }} data-testid="adm-card-filter"><Ic k="filter" /><div style={{ flex: 1 }}>
+          Showing <b>{FEE_CARD_RULES[card].label}</b> — {rows.length} of {all.length}.
+        </div><button className="btn sm" onClick={() => setCard(null)} data-testid="adm-card-filter-clear"><Ic k="x" />Clear</button></div>
+      ) : null}
       <ScopeFilters rd={ref} fB={fB} setFB={setFB} fV={fV} setFV={setFV} fC={fC} setFC={setFC}
         extra={<>
           <FilterMulti label="Trainer" icon="users" value={fTrainer} options={(trainersQ.data ?? []) as any} onChange={setFTrainer} />
