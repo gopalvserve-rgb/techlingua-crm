@@ -14,7 +14,7 @@ import { toast, useRef_ } from './refdata';
 import { MasterQuickAdd } from './forms';
 import { enrolDiscount, fmtINR, EnrolDiscountType } from './money';
 
-interface ExistingStudent { id: number; student_no: string; full_name: string; status: string }
+interface ExistingStudent { id: number; student_no: string; customer_no?: string | null; full_name: string; status: string }
 
 type LevelDiscType = 'amount' | 'percent';
 /** A convert row's course selection, with an optional per-level discount (dev/110). */
@@ -162,14 +162,14 @@ export function ConvertStudentModal({ leadId, leadName, onDone, onClose, onOpenJ
       });
       const r = await api.post<any>('/students/convert', { lead_id: leadId, courses });
       if (r?.already) {
-        toast(`Already a student (${r.student_no ?? ''})`);
+        toast(`Already a student (${r.customer_no ?? r.student_no ?? ''})`);
         onDone?.(); onClose(); return;
       }
       setResult(r);
       const held = (r?.enrolments ?? []).filter((e: any) => e.status === 'pending_approval').length;
       toast(held
-        ? `Converted to student ${r?.student_no ?? ''}. ${held} enrolment(s) wait for approval in Enrolment Approvals.`
-        : `Converted to student ${r?.student_no ?? ''} — ${(r?.enrolments?.length ?? 0)} course enrollment(s) created, lead marked WON`);
+        ? `Converted to student ${r?.customer_no ?? r?.student_no ?? ''}. ${held} enrolment(s) wait for approval in Enrolment Approvals.`
+        : `Converted to student ${r?.customer_no ?? r?.student_no ?? ''} — ${(r?.enrolments?.length ?? 0)} course enrollment(s) created, lead marked WON`);
       onDone?.();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
@@ -191,7 +191,7 @@ export function ConvertStudentModal({ leadId, leadName, onDone, onClose, onOpenJ
               <div className="notice" style={{ marginBottom: 10 }}>
                 <Ic k="check" />
                 <div><b>{leadName || 'Lead'}</b> converted to student{' '}
-                  <b className="mono">{result.student_no}</b>. The lead is marked <b>WON</b>.</div>
+                  <b className="mono">{result.customer_no ?? result.student_no}</b>. The lead is marked <b>WON</b>.</div>
               </div>
               <b style={{ fontSize: 12 }}>Course enrollments created — Admission Journey started</b>
               <div style={{ marginTop: 6 }}>
@@ -221,7 +221,7 @@ export function ConvertStudentModal({ leadId, leadName, onDone, onClose, onOpenJ
             <div className="notice">
               <Ic k="check" />
               <div><b>{existing.full_name}</b> is already a student
-                {' '}(<b className="mono">{existing.student_no}</b>, {existing.status}).
+                {' '}(<b className="mono">{existing.customer_no ?? existing.student_no}</b>, {existing.status}).
                 A lead converts to a student once.</div>
             </div>
           ) : (

@@ -6294,8 +6294,11 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
           <div className="fbp-id">
             <h2 className="fbp-name">{full.full_name}</h2>
             <div className="fbp-sub">
+              {/* FB-2026-073 — "this is the student ID, this is the internal record number … we
+                  don't need this one … keep ONE student ID. Keep it very easy." The record
+                  number is still stored and still searchable; it is no longer printed next to
+                  the Student ID, where it read like a second, contradictory ID. */}
               <span className="mono" title="Student ID" data-testid="stu-customer-no">{full.customer_no ?? full.student_no ?? '—'}</span>
-              {full.customer_no && full.student_no ? <span className="sub mono" style={{ fontSize: 11 }} title="Internal record no.">· {full.student_no}</span> : null}
               <span>{renderCell(studentStatusCell(full.status))}</span>
               <span className="sub" style={{ fontSize: 11 }}>· {LMS_HINT[statusMeta(full.status).lms]}</span>
             </div>
@@ -6369,7 +6372,6 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
           <KV rows={[
             ['Student ID', <span className="mono" data-testid="stu-identity-customer-no">{full.customer_no ?? full.student_no ?? '—'}</span>],
             ['Roll Number(s)', <span className="mono">{((prof?.vertical_ids ?? []) as any[]).map((v) => v.student_vertical_no).filter(Boolean).join(', ') || '—'}</span>],
-            ['Internal record no.', <span className="mono">{dash(full.student_no)}</span>],
             ['Name', full.full_name],
             ['Date of Birth', dmy(full.dob)],
             ['Gender', dash(full.gender)],

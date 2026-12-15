@@ -1728,9 +1728,15 @@ export class StudentService {
           );
         }
 
-        await this.winLead(c, lead, me.id, studentNo);
-        await this.activity(c, leadId, me.id, `Converted to student ${studentNo}`);
-        return { id, student_no: studentNo, enrollment_no: enrollmentNo };
+        // FB-2026-073 (client, 13 Dec 2026) — the lead's own activity used to name
+        // `student_no`, the INTERNAL record number. On his system that series' prefix is "VP"
+        // and his centre code is "VP001", so the activity read "VP0105" while the student's
+        // profile read "VP001-0038": two different counters that look like one series, which is
+        // the whole of "I don't know where this is coming from … this one is very confusing."
+        // The thread now names the Student ID he is given everywhere else.
+        await this.winLead(c, lead, me.id, customerNo || studentNo);
+        await this.activity(c, leadId, me.id, `Converted to student ${customerNo || studentNo}`);
+        return { id, student_no: studentNo, customer_no: customerNo, enrollment_no: enrollmentNo };
       });
       // Notification Events — the lead just became a student (with its enrolment).
       await this.notifEvents?.safeFire('lead_converted', { lead_id: leadId });
@@ -1790,7 +1796,7 @@ export class StudentService {
     } catch (e) {
       if ((e as { code?: string })?.code === '23505' && String((e as Error).message).includes('uq_student_lead')) {
         const s = await this.db.one<any>(
-          `SELECT id, student_no, full_name, status FROM student WHERE lead_id = $1::bigint AND deleted_at IS NULL`,
+          `SELECT id, student_no, customer_no, full_name, status FROM student WHERE lead_id = $1::bigint AND deleted_at IS NULL`,
           [leadId],
         );
         if (s) return { ...s, already: true, lead_id: leadId };
