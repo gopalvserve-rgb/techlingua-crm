@@ -555,7 +555,11 @@ export function FinanceDashboard() {
           rows={(data?.by_mode ?? []).map((m: any) => ({ label: `${MODE_LABELS[m.mode] ?? m.mode} — ${m.n}`, val: fmtINR(m.total_minor), pct: modeTotal > 0 ? Math.round((m.total_minor * 100) / modeTotal) : 0, color: 'var(--amber)' }))}
           empty="No collections in range" />
       </div>
-      <TableCard title="Recent receipts" icon="rupee"
+      {/* FB-2026-059 (client, 9 Dec 2026) — "finance and dashboard, recent receipt, SERIAL NUMBER,
+          CHECKBOX … top dues, serial number, checkbox, serial number, fix here." A listKey is what
+          makes a TableCard a main list: it brings the # column, the row checkbox and the Columns
+          chooser every other list already has. */}
+      <TableCard title="Recent receipts" icon="rupee" listKey="fin-recent-receipts"
         cols={['Receipt', 'Student', 'Enrolment', 'Paid Amount', 'Mode', 'Received', 'Branch']}
         empty="No receipts yet"
         rows={(data?.recent_receipts ?? []).map((r: any): Cell[] => [
@@ -573,7 +577,8 @@ export function FinanceDashboard() {
           <HBars title="Dues by branch" rows={hbar(du.by_branch ?? [], 'var(--rose)')} empty="No dues" />
         </div>
       ) : null}
-      <TableCard title="Top dues" icon="clock"
+      {/* FB-2026-059 — the same # column and row checkbox on Top dues. */}
+      <TableCard title="Top dues" icon="clock" listKey="fin-top-dues"
         cols={['Enrolment', 'Student', 'Course', 'Net fee', 'Paid', 'Balance']}
         empty="No outstanding dues"
         rows={(data?.top_dues ?? []).map((r: any): Cell[] => [

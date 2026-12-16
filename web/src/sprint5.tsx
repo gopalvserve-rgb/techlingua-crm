@@ -33,6 +33,7 @@ import { PhoneActions } from './contactactions';
 import { EnrolmentActions, FeeCards, PAYMENT_STATUSES, ReversePaymentModal, enrolmentCells, enrolmentColumns } from './enrolmentfees';
 import { useScope } from './scope';
 import { askConfirm, askText } from './askdialog';
+import { ListActions, downloadObjectsCsv } from './listtools';
 
 /* ==================================================================== */
 /*  shared bits                                                          */
@@ -2008,8 +2009,22 @@ export function FeeCollection() {
           scroll off the top of the page with the rest of the screen. `fill` gives the rows
           their own box with the header locked to the top of it - and, like every other list,
           the Columns chooser. */}
+      {/* FB-2026-059 (client, 9 Dec 2026) — "like you have given an export option here, in Fee
+          Invoices — export in Fee Collection as well … there is no export option in Fee Collection."
+          The same ListActions pair Fee Invoices carries, over the rows on screen (filters and date
+          range included), with the money in rupees and the codes spelled out. */}
       <TableCard
         fill title="Fee Receipt Records" icon="rupee"
+        more={<ListActions onExport={() => downloadObjectsCsv('fee-collection.csv', rows.map((r) => ({
+          receipt_no: r.receipt_no, student: r.lead_name, phone: r.student_phone || '',
+          enrolment_no: r.enrolment_no || '', paid_amount: (Number(r.amount_minor) / 100).toFixed(2),
+          payment_mode: String(r.mode).toUpperCase(), reference: r.reference || '',
+          received_date: dt(r.received_at),
+          due_after_payment: r.balance_minor == null ? '' : (Math.max(0, Number(r.balance_minor)) / 100).toFixed(2),
+          current_due: r.current_balance_minor == null ? '' : (Math.max(0, Number(r.current_balance_minor)) / 100).toFixed(2),
+          status: r.reversal_status === 'reversed' ? 'Reversed' : r.reversal_status === 'requested' ? 'Reversal requested' : 'Posted',
+          branch: r.branch_name || '', vertical: r.vertical_name || '', course: r.course_name || '',
+        })))} onRefresh={bump} />}
         cols={['Receipt', 'Student', 'Phone & Actions', 'Enrolment', 'Paid Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
         empty="No payments recorded yet"
         rows={rows.map((r): Cell[] => {
