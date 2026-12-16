@@ -54,24 +54,30 @@ async function bootstrap() {
     const httpServer = app.getHttpAdapter().getInstance() as express.Express;
     const APK_KEY = 'apk/techlingua-crm.apk';
     const localApk = join(__dirname, '..', 'public', 'downloads', 'techlingua-crm.apk');
+    // 16 Dec 2026 — the client kept installing an OLD app: Android saves a re-download of the same
+    // file name as "techlingua-crm (1).apk" next to the old one, and caches could hand back an old
+    // copy. So the link carries the version, the saved file is named with it, and nothing caches it.
+    // Bump APK_VERSION together with the APK itself.
+    const APK_VERSION = '2.4';
+    const APK_FILE = `techlingua-crm-v${APK_VERSION}.apk`;
     const serveApk = async (_req: express.Request, res: express.Response) => {
       try {
         // Prefer an APK bundled with the deploy (web/public/downloads); fall back to R2.
         if (existsSync(localApk)) {
           const body = readFileSync(localApk);
           res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-          res.setHeader('Content-Disposition', 'attachment; filename="techlingua-crm.apk"');
+          res.setHeader('Content-Disposition', `attachment; filename="${APK_FILE}"`);
           res.setHeader('Content-Length', String(body.length));
-          res.setHeader('Cache-Control', 'public, max-age=60');
+          res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           res.status(200).end(body);
           return;
         }
         const storage = app.get(StorageService, { strict: false });
         const { body } = await storage.getObject(APK_KEY);
         res.setHeader('Content-Type', 'application/vnd.android.package-archive');
-        res.setHeader('Content-Disposition', 'attachment; filename="techlingua-crm.apk"');
+        res.setHeader('Content-Disposition', `attachment; filename="${APK_FILE}"`);
         res.setHeader('Content-Length', String(body.length));
-        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.status(200).end(body);
       } catch (e) {
         res
@@ -80,6 +86,7 @@ async function bootstrap() {
       }
     };
     httpServer.get('/downloads/techlingua-crm.apk', serveApk);
+    httpServer.get(`/downloads/${APK_FILE}`, serveApk);
     httpServer.get('/downloads/app.apk', serveApk);
   }
 

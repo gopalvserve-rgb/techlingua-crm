@@ -346,7 +346,7 @@ function UserMenu({ me, roleName, theme, setTheme, logout }: {
           {/* Android app download (docs/dev/120) — public APK streamed from R2 via the API's
              /downloads route. Hidden when already running inside the Capacitor WebView app. */}
           {typeof window !== 'undefined' && !(window as unknown as { Capacitor?: unknown }).Capacitor && (
-            <a className="um-item" role="menuitem" href="/downloads/techlingua-crm.apk" download
+            <a className="um-item" role="menuitem" href="/downloads/techlingua-crm-v2.4.apk" download
               style={{ textDecoration: 'none' }} onClick={() => setOpen(false)}>
               <Ic k="download" /> Download Android App
             </a>

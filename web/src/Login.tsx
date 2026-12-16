@@ -12,7 +12,7 @@ import { PhoneInput } from './phonefield';
  */
 const ANDROID_APK_URL =
   (import.meta as { env?: Record<string, string> }).env?.VITE_ANDROID_APK_URL ??
-  '/downloads/techlingua-crm.apk';
+  '/downloads/techlingua-crm-v2.4.apk';   // versioned (16 Dec 2026) — bump with the APK
 const isNativeApp = typeof window !== 'undefined' && Boolean((window as unknown as { Capacitor?: unknown }).Capacitor);
 
 /**
@@ -180,8 +180,13 @@ export function LoginPage() {
           <div style={{ textAlign: 'center', marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border, rgba(255,255,255,0.1))' }}>
             <a href={ANDROID_APK_URL} download
               style={{ fontSize: 12.5, color: 'var(--primary)', cursor: 'pointer', textDecoration: 'none' }}>
-              ⬇️  Download Android App
+              ⬇️  Download Android App (v2.4)
             </a>
+            {/* 16 Dec 2026 — v2.0–2.3 were signed with a key that was lost, so Android will not update
+                them in place: the old app must go first or the phone keeps running it. */}
+            <div style={{ fontSize: 11, opacity: 0.7, marginTop: 4 }} data-testid="apk-uninstall-hint">
+              Have an older Tech Lingua app? Uninstall it first, then install this one.
+            </div>
           </div>
         )}
       </div>
