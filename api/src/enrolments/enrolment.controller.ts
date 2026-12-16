@@ -57,8 +57,10 @@ export class EnrolmentController {
   /** THE APPROVAL QUEUE — scoped. `enrolment.approve` is Branch/Vertical Manager + admins. */
   @Get('approvals')
   @RequirePermission('enrolment.approve')
-  queue(@CurrentScope() scope: ResolvedScope, @Query('status') status?: string) {
-    return this.approvals.queue(scope, { status });
+  queue(@CurrentScope() scope: ResolvedScope, @Query('status') status?: string,
+    @Query('from') from?: string, @Query('to') to?: string) {
+    // FB-2026-061 — the client's date-wise filter on when approval was requested.
+    return this.approvals.queue(scope, { status, from, to });
   }
 
   /** The approval POLICY. Read is wide (a counsellor should know his sale needs a nod). */

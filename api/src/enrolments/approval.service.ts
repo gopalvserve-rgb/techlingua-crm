@@ -5,6 +5,7 @@ import { SettingsService } from '../common/settings.service';
 import { ScopeResolverService } from '../rbac/scope-resolver.service';
 import { ResolvedScope, ScopeColumnMap } from '../rbac/rbac.types';
 import { NotifierService } from '../notifications/notifier.service';
+import { assertDateRange } from '../common/date.util';
 
 /**
  * OPTIONAL APPROVALS — "optional approval per step" (PROJECT_DOCUMENTATION §5).
@@ -192,12 +193,25 @@ export class ApprovalService {
     } catch { /* a notification is not the sale */ }
   }
 
-  /** The QUEUE — scoped. A Branch Manager sees his branch's pending approvals. */
-  async queue(scope: ResolvedScope, f: { status?: string } = {}) {
+  /**
+   * The QUEUE — scoped. A Branch Manager sees his branch's pending approvals.
+   *
+   * FB-2026-061 (client, 9 Dec 2026): "this sorting is the newest first … this is upside down,
+   * the oldest to the newest, the newest is coming down the most — put the newest first … give
+   * the filter option here, we will filter DATE WISE, because when it will be in cycles, where
+   * will we find it?" So: newest requested first, and an optional requested_at window, exactly
+   * like every other list's date range (validated to a 400, never a 500).
+   */
+  async queue(scope: ResolvedScope, f: { status?: string; from?: string; to?: string } = {}) {
     const params: unknown[] = [];
     const w = this.resolver.buildScopeWhere(scope, APPROVAL_SCOPE_COLS, params);
     const status = f.status ?? 'pending';
     params.push(status);
+    const statusIdx = params.length;
+    const dr = assertDateRange(f.from, f.to);
+    const when: string[] = [];
+    if (dr.from) { params.push(dr.from); when.push(`a.requested_at >= $${params.length}::timestamptz`); }
+    if (dr.to) { params.push(dr.to); when.push(`a.requested_at < ($${params.length}::date + 1)`); }
     return this.db.query<any>(
       `SELECT a.id, a.entity_type, a.entity_id, a.step_key, a.step_label, a.status, a.requested_by,
               a.requested_at, a.decided_at, a.note,
@@ -214,8 +228,8 @@ export class ApprovalService {
          LEFT JOIN vertical v ON v.id = a.vertical_id
          LEFT JOIN "user" ru ON ru.id = a.requested_by
          LEFT JOIN "user" au ON au.id = a.approver_id
-        WHERE ${w} AND a.status = $${params.length}::varchar
-        ORDER BY a.requested_at ASC
+        WHERE ${w} AND a.status = $${statusIdx}::varchar${when.length ? ` AND ${when.join(' AND ')}` : ''}
+        ORDER BY a.requested_at DESC, a.id DESC
         LIMIT 200`,
       params,
     );

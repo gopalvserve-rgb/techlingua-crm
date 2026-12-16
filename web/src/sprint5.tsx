@@ -1255,7 +1255,7 @@ function ApprovalQueueCard({ rows, onChanged, decided }: { rows: any[]; onChange
   };
   return (
     <TableCard
-      title={decided ? 'Enrolment approvals' : 'Awaiting your approval'} icon="clock"
+      title={decided ? 'Enrolment approvals' : 'Awaiting your approval'} icon="clock" listKey="enrolment-approvals"
       cols={['Enrolment', 'Student', 'Course', 'Net fee', 'Why it needs approval', 'Requested by', 'Requested on', decided ? 'Decision' : 'Action']}
       empty="No enrolments here"
       rows={rows.map((a): Cell[] => [
@@ -1276,7 +1276,15 @@ function ApprovalQueueCard({ rows, onChanged, decided }: { rows: any[]; onChange
 export function EnrolmentApprovals() {
   const { can } = useAuth();
   const [status, setStatus] = useState('pending');
-  const q = useFetch<any[]>(can('enrolment.approve') ? `/enrolments/approvals?status=${status}` : null, [status]);
+  // FB-2026-061 (client, 9 Dec 2026) — "give the filter option here, we will filter date wise …
+  // when it will be in cycles, where will we find it?" The same DateRange control every other
+  // list uses, on the date approval was REQUESTED; the queue itself is newest-first (API).
+  const [range, setRange] = useState<{ from?: string; to?: string }>({});
+  const aq = new URLSearchParams({ status });
+  if (range.from) aq.set('from', range.from);
+  if (range.to) aq.set('to', range.to);
+  const aqs = aq.toString();
+  const q = useFetch<any[]>(can('enrolment.approve') ? `/enrolments/approvals?${aqs}` : null, [aqs]);
   const policy = useFetch<any>('/enrolments/approval-policy');
   const steps = (policy.data?.steps ?? []).filter((x: any) => x.enabled);
   return (
@@ -1285,6 +1293,7 @@ export function EnrolmentApprovals() {
         <select className="ainp" style={{ width: 'auto' }} aria-label="Approval status" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="pending">Pending</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
         </select>
+        <DateRange value={range} onChange={setRange} idPrefix="appr-dr" />
       </div>
       {policy.data && (
         <PhaseNote>
