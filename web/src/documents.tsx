@@ -5,7 +5,7 @@
  * and the student profile ID & Documents tab (list + download). Kept in its OWN module so
  * both admissions.tsx and dyn.tsx can import it without a circular dependency.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Ic } from './icons';
 import { getToken, api, putToStorage } from './api';
 import { toast, useFetch } from './refdata';
@@ -77,6 +77,92 @@ export async function openDocument(basePath: string, doc: { id: number; file_nam
   await authedDownload(`${basePath}/documents/${doc.id}/download`, doc.file_name);
 }
 
+/* ---------------------------------------------------------------------------
+ * FB-2026-062 (client, 9 Dec 2026) — "here, sir, download and delete — give the option of
+ * VIEW here. View here and see the documents. Give the option of view and print option …
+ * so that you don't have to download it again and again."
+ *
+ * Both read the SAME authenticated, scoped bytes the Download button already uses
+ * (`/documents/:id/download`, student.update) and turn them into a same-origin object URL,
+ * so nothing sensitive is ever made public and nothing lands in the Downloads folder.
+ * ------------------------------------------------------------------------ */
+
+export type ViewableDoc = { id: number; file_name: string; mime?: string };
+
+/** The document's bytes as a same-origin object URL the browser can RENDER (never a download). */
+export async function docObjectUrl(basePath: string, doc: ViewableDoc): Promise<string> {
+  const res = await fetch(`/api${basePath}/documents/${doc.id}/download`, { headers: { Authorization: `Bearer ${getToken()}` } });
+  if (!res.ok) throw new Error(`Could not open "${doc.file_name}" (${res.status}).`);
+  const blob = await res.blob();
+  const typed = blob.type ? blob : new Blob([blob], { type: doc.mime || 'application/octet-stream' });
+  return URL.createObjectURL(typed);
+}
+
+/** Print an object URL through a hidden same-origin iframe — works for a PDF and for an image,
+ *  and unlike `window.open(..., 'noopener')` it still gives us a window to call print() on. */
+export function printObjectUrl(url: string): void {
+  const f = document.createElement('iframe');
+  f.setAttribute('aria-hidden', 'true');
+  f.title = 'Print document';
+  f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
+  f.onload = () => { try { f.contentWindow?.focus(); f.contentWindow?.print(); } catch { /* print blocked */ } };
+  f.src = url;
+  document.body.appendChild(f);
+  setTimeout(() => { f.remove(); URL.revokeObjectURL(url); }, 120000);
+}
+
+/** Row "Print": fetch the bytes, then send them straight to the printer. */
+export async function printDocument(basePath: string, doc: ViewableDoc): Promise<void> {
+  try { printObjectUrl(await docObjectUrl(basePath, doc)); }
+  catch (e) { toast((e as Error).message || 'Could not print the document', true); }
+}
+
+const isImageDoc = (mime?: string) => /^image\//i.test(String(mime ?? ''));
+const isPdfDoc = (mime?: string, name?: string) => /pdf/i.test(String(mime ?? '')) || /\.pdf$/i.test(String(name ?? ''));
+
+/** Row "View": the document itself, in the app, with Print and Download beside it. */
+export function DocumentViewerModal({ basePath, doc, onClose }: { basePath: string; doc: ViewableDoc; onClose: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let made: string | null = null;
+    let gone = false;
+    void (async () => {
+      try {
+        const u = await docObjectUrl(basePath, doc);
+        made = u;
+        if (gone) { URL.revokeObjectURL(u); return; }
+        setUrl(u);
+      } catch (e) { if (!gone) setErr((e as Error).message || 'Could not open the document'); }
+    })();
+    return () => { gone = true; if (made) URL.revokeObjectURL(made); };
+  }, [basePath, doc.id, doc.file_name, doc.mime]);
+
+  const body = err ? <div className="empty-note">{err}</div>
+    : !url ? <div className="empty-note">Opening “{doc.file_name}”…</div>
+    : isImageDoc(doc.mime) ? <img src={url} alt={doc.file_name} style={{ maxWidth: '100%', maxHeight: '70vh', objectFit: 'contain', display: 'block', margin: '0 auto' }} />
+    : isPdfDoc(doc.mime, doc.file_name) ? <iframe src={url} title={doc.file_name} style={{ width: '100%', height: '70vh', border: '1px solid var(--line)', borderRadius: 8 }} />
+    : <div className="empty-note">This file type cannot be shown here — use Download or Print.</div>;
+
+  return (
+    <div className="add-scrim" style={{ zIndex: 400 }} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>
+      <div className="add-modal" style={{ width: 'min(900px, 94vw)' }} role="dialog" aria-modal="true" data-testid="doc-viewer">
+        <div className="ah">
+          <h3><Ic k="eye" />{doc.file_name}</h3>
+          <button className="ax" aria-label="Close" onClick={onClose}><Ic k="x" /></button>
+        </div>
+        <div className="abody">{body}</div>
+        <div className="af">
+          {/* its OWN copy of the bytes: closing the modal revokes the one the viewer is showing */}
+          <button className="btn" data-testid="doc-viewer-print" onClick={() => void printDocument(basePath, doc)}><Ic k="doc" />Print</button>
+          <button className="btn" data-testid="doc-viewer-download" onClick={() => void openDocument(basePath, doc as any)}><Ic k="doc" />Download</button>
+          <button className="btn primary" onClick={onClose}><Ic k="x" />Close</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** The uploaded-documents list on the review screen + student profile (download each). */
 export function DocumentList({ basePath }: { basePath: string }) {
   const { data } = useFetch<any[]>(`${basePath}/documents`, [basePath]);
@@ -127,6 +213,8 @@ export function StudentDocuments({ studentId, canManage }: { studentId: number; 
   const fileRef = useRef<HTMLInputElement>(null);
   const [docType, setDocType] = useState('aadhaar');
   const [busy, setBusy] = useState(false);
+  // FB-2026-062 — the document the client asked to be able to just LOOK at, without downloading.
+  const [viewDoc, setViewDoc] = useState<ViewableDoc | null>(null);
 
   const onPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0]; if (fileRef.current) fileRef.current.value = '';
@@ -166,11 +254,15 @@ export function StudentDocuments({ studentId, canManage }: { studentId: number; 
             <div className="t2 sub">{fmtSizePub(Number(doc.size_bytes ?? 0))} · {doc.mime}</div>
           </div>
           <div style={{ display: 'flex', gap: 6 }}>
+            {/* FB-2026-062 — View and Print beside Download / Delete */}
+            <button className="btn sm" data-testid={`doc-view-${doc.id}`} onClick={() => setViewDoc(doc)}><Ic k="eye" />View</button>
+            <button className="btn sm" data-testid={`doc-print-${doc.id}`} onClick={() => void printDocument(base, doc)}><Ic k="doc" />Print</button>
             <button className="btn sm" data-testid={`doc-dl-${doc.id}`} onClick={() => openDocument(base, doc)}><Ic k="doc" />Download</button>
             {canManage && <button className="btn sm danger" data-testid={`doc-del-${doc.id}`} onClick={() => del(doc)}><Ic k="trash" />Delete</button>}
           </div>
         </div>
       ))}
+      {viewDoc && <DocumentViewerModal basePath={base} doc={viewDoc} onClose={() => setViewDoc(null)} />}
     </>
   );
 }
