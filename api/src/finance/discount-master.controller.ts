@@ -41,6 +41,11 @@ export class DiscountMasterController {
     );
   }
 
+  /** The roles a rule's "Approved by" can name, and the default list (16 Dec 2026). */
+  @Get('approver-options')
+  @RequirePermission('discount.read')
+  approverOptions() { return this.svc.approverOptions(); }
+
   @Post()
   @RequirePermission('discount.create')
   create(@Body() dto: any, @CurrentUser() me: Me) { return this.svc.create(dto, Number(me.id)); }

@@ -120,12 +120,12 @@ export class StudentService {
   /** Does the user hold a permission that lets them apply an OVER-CAP discount outright
    *  (discount.approve — the client's approvers — or the legacy finance.override)?
    *  Mirrors EnrolmentService.canApproveDiscount so convert/add behave like the enrolment path. */
-  private async canApproveDiscount(userId: number): Promise<boolean> {
-    if (!this.rbacData) return false;
-    try {
-      const grants = await this.rbacData.loadUserGrants(userId);
-      return grants.rolePermissions.some((p: any) => p.permissionKey === 'discount.approve' || p.permissionKey === 'finance.override');
-    } catch { return false; }
+  private async canApproveDiscount(userId: number, ctx: { branch_id?: number | null; vertical_id?: number | null; course_id?: number | null; course_level_id?: number | null } = {}): Promise<boolean> {
+    // 16 Dec 2026 (Gopal: "put approval in Discount Master") — the RULE that applies names who may
+    // approve going above it ("Approved by", default Branch Manager / Academic Admin / Organization
+    // Admin; Super Admin always). No longer the discount.approve / finance.override permissions.
+    if (!this.discountMaster) return false;
+    try { return await this.discountMaster.canApprove(userId, ctx); } catch { return false; }
   }
 
   /**
@@ -147,7 +147,7 @@ export class StudentService {
     if (capMinor == null || requestedMinor <= capMinor) {
       return { applied: requestedMinor, status: 'none', capMinor, requestedBy: null, approvedBy: null };
     }
-    const authorized = await this.canApproveDiscount(userId);
+    const authorized = await this.canApproveDiscount(userId, ctx);
     if (authorized) return { applied: requestedMinor, status: 'approved', capMinor, requestedBy: null, approvedBy: userId };
     return { applied: capMinor, status: 'pending', capMinor, requestedBy: userId, approvedBy: null };
   }
@@ -2939,9 +2939,12 @@ export class StudentService {
     const discValue = newDiscount;
     const newNet = newTotal - newDiscount;
     if (this.finance) {
+      // 16 Dec 2026 — the Discount Master rule for this enrolment's branch / vertical / course.
       await this.finance.assertAllowed({
         verticalId: Number(enr.vertical_id), userId: me.id, kind: 'discount',
         base: newTotal, discount: newDiscount, label: 'Enrolment discount',
+        branchId: enr.branch_id != null ? Number(enr.branch_id) : null,
+        courseId: enr.course_id != null ? Number(enr.course_id) : null,
       });
     }
     const orgId = Number(enr.org_id);

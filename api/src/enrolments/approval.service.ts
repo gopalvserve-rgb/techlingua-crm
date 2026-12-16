@@ -60,9 +60,14 @@ export const DEFAULT_APPROVALS: ApprovalPolicy = {
   enabled: false,
   steps: [
     { key: 'closure', label: 'Enrolment closure', enabled: true, roles: ['Branch Manager', 'Vertical Manager'] },
-    { key: 'discount', label: 'Discount above threshold', enabled: false, roles: ['Branch Manager'], discount_pct_over: 10 },
+    // 'discount' (Discount above threshold) was removed 16 Dec 2026 — Gopal: "put approval in
+    // Discount Master". A discount above its limit is now approved per Discount Master rule
+    // ("Approved by"); migration 148 took the step out of the saved policy.
   ],
 };
+
+/** Steps that no longer exist — ignored if an old saved policy or an old screen still sends them. */
+const RETIRED_STEPS = new Set(['discount']);
 
 /**
  * PURE — which steps a given enrolment must clear. Testable without a database, and it
@@ -75,14 +80,9 @@ export function requiredSteps(
 ): ApprovalStep[] {
   if (!policy?.enabled) return [];
   const out: ApprovalStep[] = [];
+  void ctx; // the discount is no longer an enrolment-approval step (Discount Master, 16 Dec 2026)
   for (const s of policy.steps ?? []) {
-    if (!s.enabled) continue;
-    if (s.key === 'discount') {
-      const over = Number(s.discount_pct_over ?? 0);
-      const pct = ctx.fee_minor > 0 ? (ctx.discount_minor * 100) / ctx.fee_minor : 0;
-      // strictly greater: "approval above 10%" must not fire at exactly 10%
-      if (!(pct > over)) continue;
-    }
+    if (!s.enabled || RETIRED_STEPS.has(s.key)) continue;
     out.push(s);
   }
   return out;
@@ -98,24 +98,21 @@ export class ApprovalService {
   ) {}
 
   async policy(): Promise<ApprovalPolicy> {
-    return this.settings.get('enrolment_approvals', DEFAULT_APPROVALS as unknown as Record<string, unknown>) as unknown as Promise<ApprovalPolicy>;
+    const p = (await this.settings.get('enrolment_approvals', DEFAULT_APPROVALS as unknown as Record<string, unknown>)) as unknown as ApprovalPolicy;
+    return { ...p, steps: (p?.steps ?? []).filter((s) => !RETIRED_STEPS.has(s.key)) };
   }
 
   async setPolicy(dto: any, actorId: number): Promise<ApprovalPolicy> {
     const cur = await this.policy();
-    const steps = Array.isArray(dto?.steps) ? dto.steps : cur.steps;
+    const steps = (Array.isArray(dto?.steps) ? dto.steps : cur.steps).filter((s: any) => !RETIRED_STEPS.has(String(s?.key)));
     for (const s of steps) {
       if (!s?.key || !(cur.steps ?? []).some((x) => x.key === s.key)) {
         throw new BadRequestException(`Unknown approval step "${s?.key}"`);
       }
-      if (s.key === 'discount' && s.discount_pct_over !== undefined) {
-        const n = Number(s.discount_pct_over);
-        if (!Number.isFinite(n) || n < 0 || n > 100) throw new BadRequestException('The discount threshold must be between 0 and 100%.');
-      }
     }
     const next: ApprovalPolicy = {
       enabled: dto?.enabled === undefined ? cur.enabled : !!dto.enabled,
-      steps: (cur.steps ?? []).map((c) => {
+      steps: (cur.steps ?? []).filter((c) => !RETIRED_STEPS.has(c.key)).map((c) => {
         const in_ = steps.find((s: any) => s.key === c.key);
         return in_ ? { ...c, ...in_, key: c.key, label: c.label } : c;
       }),

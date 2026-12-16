@@ -25,6 +25,8 @@ const CAP = 400000;         // ₹4,000
 
 /** discountMaster double — a fixed ₹4,000 cap for any (branch,vertical,course). */
 const discountMaster = { resolve: async () => ({ cap: { id: 1 }, capMinor: CAP }) };
+/** 16 Dec 2026 — the rule's "Approved by" decides: a double whose canApprove is `authorised`. */
+const dmFor = (authorised: boolean) => ({ ...discountMaster, canApprove: async () => authorised });
 /** rbac double — `authorised` toggles whether the actor holds discount.approve. */
 const rbac = (authorised: boolean) => ({
   loadUserGrants: async () => ({ rolePermissions: authorised ? [{ permissionKey: 'discount.approve' }] : [{ permissionKey: 'student.update' }] }),
@@ -53,7 +55,7 @@ function makeConvert(authorised: boolean) {
     }),
   };
   const svc = new StudentService(db as never, resolver as never, numbering as never,
-    undefined, undefined, rbac(authorised) as never, undefined, undefined, discountMaster as never);
+    undefined, undefined, rbac(authorised) as never, undefined, undefined, dmFor(authorised) as never);
   return { svc, issued };
 }
 const LEAD = { vertical_id: 3, branch_id: 9, owner_id: 5 };
@@ -75,7 +77,7 @@ describe('DEF-4 convert — over-cap discount is capped + held pending (not appl
     expect(out[0].discount_approval_status).toBe('pending');
   });
 
-  it('authorised (discount.approve): applied in full → net ₹12,000, status approved', async () => {
+  it('authorised (named under "Approved by"): applied in full → net ₹12,000, status approved', async () => {
     const { svc, issued } = makeConvert(true);
     const rows = [{ course_id: 100, discount_type: 'amount', discount_value: REQUESTED }];
     await svc.createConvertEnrolments(7, 31, LEAD, rows, { id: 5 });
@@ -104,7 +106,7 @@ describe('DEF-4 — legacy finance cap does not hard-block the over-cap-pending 
         return { rows: [{ id: 1 }] }; } }),
     };
     const svc = new StudentService(db as never, resolver as never, numbering as never,
-      undefined, undefined, rbac(false) as never, throwingFinance as never, undefined, discountMaster as never);
+      undefined, undefined, rbac(false) as never, throwingFinance as never, undefined, dmFor(false) as never);
     const rows = [{ course_id: 100, discount_type: 'amount', discount_value: REQUESTED }];
     const out: any = await svc.createConvertEnrolments(7, 31, LEAD, rows, { id: 5 });
     expect(out[0].discount_approval_status).toBe('pending');
@@ -134,7 +136,7 @@ function makeAdd(authorised: boolean) {
     }),
   };
   const svc = new StudentService(db as never, resolver as never, numbering as never,
-    undefined, undefined, rbac(authorised) as never, undefined, undefined, discountMaster as never);
+    undefined, undefined, rbac(authorised) as never, undefined, undefined, dmFor(authorised) as never);
   return { svc, issued };
 }
 
@@ -171,7 +173,7 @@ function makeEdit(authorised: boolean) {
     tx: async (fn: any) => fn({ query: async (sql: string, params: unknown[] = []) => { issued.push({ sql, params }); return { rows: [] }; } }),
   };
   const svc = new StudentService(db as never, resolver as never, numbering as never,
-    undefined, undefined, rbac(authorised) as never, undefined, undefined, discountMaster as never);
+    undefined, undefined, rbac(authorised) as never, undefined, undefined, dmFor(authorised) as never);
   return { svc, issued };
 }
 

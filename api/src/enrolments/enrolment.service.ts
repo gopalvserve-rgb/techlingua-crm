@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
 import { staffEvents } from '../notifications/staff-events.service';
 import { trainingMode } from '../common/training-mode';
 import { DatabaseService } from '../database/database.service';
@@ -10,7 +10,7 @@ import { ApprovalService, requiredSteps } from './approval.service';
 import { requireDateString, assertDateRange } from '../common/date.util';
 import { FinanceSettingsService } from '../finance/finance-settings.service';
 import { installmentCountSql } from '../paymentplans/schedule.util';
-import { DiscountMasterService } from '../finance/discount-master.service';
+import { DiscountMasterService, approverRolesOf } from '../finance/discount-master.service';
 import { RbacDataService } from '../rbac/rbac-data.service';
 import { PlanService, recordPlanHistory } from '../paymentplans/plan.service';
 import { resolveCustomCourse } from '../courses/custom-course';
@@ -151,12 +151,12 @@ export class EnrolmentService implements OnApplicationBootstrap {
 
   /** Does the user hold a permission that lets them apply an OVER-CAP discount outright
    *  (discount.approve — the client's approvers — or the legacy finance.override)? */
-  private async canApproveDiscount(userId: number): Promise<boolean> {
-    if (!this.rbac) return false;
-    try {
-      const grants = await this.rbac.loadUserGrants(userId);
-      return grants.rolePermissions.some((p: any) => p.permissionKey === 'discount.approve' || p.permissionKey === 'finance.override');
-    } catch { return false; }
+  private async canApproveDiscount(userId: number, ctx: { branch_id?: number | null; vertical_id?: number | null; course_id?: number | null; course_level_id?: number | null } = {}): Promise<boolean> {
+    // 16 Dec 2026 (Gopal: "put approval in Discount Master") — the RULE that applies names who may
+    // approve going above it ("Approved by", default Branch Manager / Academic Admin / Organization
+    // Admin; Super Admin always). No longer the discount.approve / finance.override permissions.
+    if (!this.discountMaster) return false;
+    try { return await this.discountMaster.canApprove(userId, ctx); } catch { return false; }
   }
 
   /**
@@ -175,7 +175,7 @@ export class EnrolmentService implements OnApplicationBootstrap {
     if (capMinor == null || requestedMinor <= capMinor) {
       return { applied: requestedMinor, status: 'none', capMinor, authorized: true };
     }
-    const authorized = await this.canApproveDiscount(userId);
+    const authorized = await this.canApproveDiscount(userId, ctx);
     if (authorized) return { applied: requestedMinor, status: 'approved', capMinor, authorized: true };
     return { applied: capMinor, status: 'pending', capMinor, authorized: false };
   }
@@ -795,11 +795,12 @@ export class EnrolmentService implements OnApplicationBootstrap {
   /* ============================ OVER-CAP DISCOUNT APPROVAL (dev/103) ============================ */
 
   /** The pending over-cap discount queue — scoped (an approver sees their branch/vertical). */
-  async pendingDiscountApprovals(scope: ResolvedScope) {
+  async pendingDiscountApprovals(scope: ResolvedScope, userId?: number) {
     const params: unknown[] = [];
     const w = this.resolver.buildScopeWhere(scope, ENROLMENT_SCOPE_COLS, params);
-    return this.db.query<any>(
-      `SELECT e.id, e.enrolment_no, e.fee_minor, e.discount_minor, e.net_fee_minor,
+    const rows = await this.db.query<any>(
+      `SELECT e.id, e.enrolment_no, e.branch_id, e.vertical_id, e.course_id,
+              (SELECT CASE WHEN count(*) = 1 THEN max(el.course_level_id) END FROM enrolment_level el WHERE el.enrolment_id = e.id) AS course_level_id, e.fee_minor, e.discount_minor, e.net_fee_minor,
               e.discount_requested_minor, e.discount_cap_minor, e.discount_approval_status,
               e.created_at, l.full_name AS lead_name, l.phone AS lead_phone,
               c.name AS course_name, b.name AS branch_name, v.name AS vertical_name,
@@ -815,6 +816,36 @@ export class EnrolmentService implements OnApplicationBootstrap {
         LIMIT 200`,
       params,
     );
+    // 16 Dec 2026 — each row goes to the people its Discount Master rule names ("Approved by").
+    if (userId == null || !this.discountMaster) return rows;
+    const out: any[] = [];
+    for (const r of rows) {
+      const ctx = this.discountCtxOf(r);
+      if (await this.canApproveDiscount(userId, ctx)) {
+        const cap = await this.discountMaster.resolveCap(ctx);
+        out.push({ ...r, rule_name: cap?.name ?? null });
+      }
+    }
+    return out;
+  }
+
+  /** The Discount Master scope of an enrolment row. */
+  private discountCtxOf(r: any) {
+    const n = (v: any) => (v == null ? null : Number(v));
+    return { branch_id: n(r.branch_id), vertical_id: n(r.vertical_id), course_id: n(r.course_id), course_level_id: n(r.course_level_id) };
+  }
+
+  /** Throws unless the caller is named by the enrolment's Discount Master rule. */
+  private async assertDiscountApprover(cur: any, userId: number) {
+    // a one-level enrolment is decided against that level's rule, as when it was saved
+    const lv = await this.db.one<{ course_level_id: string | null }>(
+      `SELECT CASE WHEN count(*) = 1 THEN max(course_level_id) END AS course_level_id FROM enrolment_level WHERE enrolment_id = $1::bigint`,
+      [Number(cur.id)]);
+    const ctx = this.discountCtxOf({ ...cur, course_level_id: lv?.course_level_id ?? null });
+    if (!(await this.canApproveDiscount(userId, ctx))) {
+      const cap = this.discountMaster ? await this.discountMaster.resolveCap(ctx) : null;
+      throw new ForbiddenException(`Only ${approverRolesOf(cap).join(', ')} (or Super Admin) can decide this discount — set under "Approved by" in the Discount Master.`);
+    }
   }
 
   /** APPROVE the over-cap discount — discount.approve holder only (route-guarded). Applies the
@@ -824,6 +855,7 @@ export class EnrolmentService implements OnApplicationBootstrap {
     if (cur.discount_approval_status !== 'pending') {
       throw new BadRequestException(`${cur.enrolment_no} has no over-cap discount awaiting approval.`);
     }
+    await this.assertDiscountApprover(cur, Number(me.id));
     if (cur.discount_requested_by != null && Number(cur.discount_requested_by) === Number(me.id)) {
       throw new BadRequestException('You cannot approve your own discount request. Ask another authorized user.');
     }
@@ -855,6 +887,7 @@ export class EnrolmentService implements OnApplicationBootstrap {
     if (cur.discount_approval_status !== 'pending') {
       throw new BadRequestException(`${cur.enrolment_no} has no over-cap discount awaiting approval.`);
     }
+    await this.assertDiscountApprover(cur, Number(me.id));
     const remarks = String(dto?.remarks ?? dto?.reason ?? dto?.note ?? '').trim();
     if (!remarks) throw new BadRequestException('A reason (remarks) is required to reject a discount request.');
     await this.db.query(

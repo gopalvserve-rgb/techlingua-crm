@@ -18,9 +18,9 @@ describe('the DEFAULT is OFF — §5 says "optional" and fixes no default', () =
 
   it('a missing app_setting row behaves EXACTLY like the seeded default (fresh-DB parity)', () => {
     // the Sprint-3 lesson: a fresh database came up with no scoring rules
-    expect(DEFAULT_APPROVALS.steps.map((s) => s.key)).toEqual(['closure', 'discount']);
+    // 16 Dec 2026 — "Discount above threshold" is gone; the Discount Master approves discounts.
+    expect(DEFAULT_APPROVALS.steps.map((s) => s.key)).toEqual(['closure']);
     expect(DEFAULT_APPROVALS.steps.find((s) => s.key === 'closure')!.enabled).toBe(true);
-    expect(DEFAULT_APPROVALS.steps.find((s) => s.key === 'discount')!.enabled).toBe(false);
   });
 });
 
@@ -37,29 +37,24 @@ describe('when it is switched ON', () => {
     expect(requiredSteps(p, { fee_minor: 100, discount_minor: 0 }).map((s) => s.key)).toEqual([]);
   });
 
-  it('the DISCOUNT step fires only ABOVE the threshold — and not AT it', () => {
+  it('an old saved policy that still carries the DISCOUNT step never fires it (retired 16 Dec 2026)', () => {
     const p = {
       enabled: true,
-      steps: on.steps.map((s) => s.key === 'discount' ? { ...s, enabled: true, discount_pct_over: 10 } : { ...s, enabled: false }),
+      steps: [{ key: 'closure', label: 'Enrolment closure', enabled: false },
+        { key: 'discount', label: 'Discount above threshold', enabled: true, discount_pct_over: 10 }],
     };
-    // exactly 10% -> no approval. "Approval above 10%" must not fire at 10%.
-    expect(requiredSteps(p, { fee_minor: 1_000_000, discount_minor: 100_000 }).map((s) => s.key)).toEqual([]);
-    // 10.01% -> approval
-    expect(requiredSteps(p, { fee_minor: 1_000_000, discount_minor: 100_100 }).map((s) => s.key)).toEqual(['discount']);
-    // 0% -> no approval
-    expect(requiredSteps(p, { fee_minor: 1_000_000, discount_minor: 0 }).map((s) => s.key)).toEqual([]);
+    expect(requiredSteps(p, { fee_minor: 1_000_000, discount_minor: 900_000 }).map((s) => s.key)).toEqual([]);
   });
 
   it('a zero-fee enrolment does not divide by zero', () => {
-    const p = { enabled: true, steps: on.steps.map((s) => s.key === 'discount' ? { ...s, enabled: true } : { ...s, enabled: false }) };
+    const p = { enabled: true, steps: on.steps.map((s) => ({ ...s, enabled: false })) };
     expect(() => requiredSteps(p, { fee_minor: 0, discount_minor: 0 })).not.toThrow();
     expect(requiredSteps(p, { fee_minor: 0, discount_minor: 0 })).toEqual([]);
   });
 
-  it('both steps can be required at once', () => {
-    const p = { enabled: true, steps: on.steps.map((s) => ({ ...s, enabled: true, discount_pct_over: 10 })) };
-    expect(requiredSteps(p, { fee_minor: 1_000_000, discount_minor: 500_000 }).map((s) => s.key))
-      .toEqual(['closure', 'discount']);
+  it('with the closure step on, a big discount needs only the closure approval', () => {
+    const p = { enabled: true, steps: on.steps.map((s) => ({ ...s, enabled: true })) };
+    expect(requiredSteps(p, { fee_minor: 1_000_000, discount_minor: 500_000 }).map((s) => s.key)).toEqual(['closure']);
   });
 });
 
@@ -74,10 +69,10 @@ describe('the policy editor', () => {
     await expect(s.setPolicy({ steps: [{ key: 'invent_a_step', enabled: true }] }, 1)).rejects.toThrow(/Unknown approval step/);
   });
 
-  it('refuses a nonsense discount threshold', async () => {
-    const { s } = svc();
-    await expect(s.setPolicy({ steps: [{ key: 'discount', discount_pct_over: 500 }] }, 1)).rejects.toThrow(/between 0 and 100/);
-    await expect(s.setPolicy({ steps: [{ key: 'discount', discount_pct_over: -1 }] }, 1)).rejects.toThrow(/between 0 and 100/);
+  it('an old screen still sending the retired DISCOUNT step is accepted and the step dropped', async () => {
+    const { s } = svc({ enabled: true, steps: [...DEFAULT_APPROVALS.steps, { key: 'discount', label: 'Discount above threshold', enabled: true }] } as never);
+    const next = await s.setPolicy({ steps: [{ key: 'discount', discount_pct_over: 500 }] }, 1);
+    expect(next.steps.map((x) => x.key)).toEqual(['closure']);
   });
 
   it('flipping the master switch is ONE settings write — no deploy', async () => {

@@ -28,14 +28,15 @@ function createHarness(capMinorValue: number | null, canApprove: boolean) {
   const resolver = { buildScopeWhere: () => '1=1' };
   const numbering = { allocateCoded: async () => 'ENG-2026-001' };
   const approvals = { policy: async () => ({ enabled: false, steps: [] }), notifyApprovers: async () => undefined };
-  const discountMaster = { resolve: async () => ({ cap: null, capMinor: capMinorValue }) };
-  const rbac = { loadUserGrants: async () => ({ rolePermissions: canApprove ? [{ permissionKey: 'discount.approve' }] : [] }) };
+  // 16 Dec 2026 — the applicable rule's "Approved by" decides (DiscountMasterService.canApprove).
+  const discountMaster = { resolve: async () => ({ cap: null, capMinor: capMinorValue }), canApprove: async () => canApprove };
+  const rbac = { loadUserGrants: async () => ({ rolePermissions: [] }) };
   const svc = new EnrolmentService(db as never, resolver as never, numbering as never, approvals as never, undefined, discountMaster as never, rbac as never);
   return { svc, issued };
 }
 
 /** A get()-capable stub for approve/reject: db.one returns the enrolment row. */
-function decideHarness(enrolRow: Record<string, unknown>) {
+function decideHarness(enrolRow: Record<string, unknown>, approverIds: number[] = [1, 5]) {
   const issued: Array<{ sql: string; params: unknown[] }> = [];
   const db = {
     one: async (sql: string) => {
@@ -47,7 +48,11 @@ function decideHarness(enrolRow: Record<string, unknown>) {
   };
   const resolver = { buildScopeWhere: () => '1=1' };
   const approvals = { forEntity: async () => [] };
-  const svc = new EnrolmentService(db as never, resolver as never, {} as never, approvals as never);
+  const discountMaster = {
+    canApprove: async (userId: number) => approverIds.includes(Number(userId)),
+    resolveCap: async () => ({ id: 3, name: 'Vikaspuri 10%', approver_roles: ['Branch Manager'] }),
+  };
+  const svc = new EnrolmentService(db as never, resolver as never, {} as never, approvals as never, undefined, discountMaster as never);
   return { svc, issued };
 }
 
@@ -87,7 +92,7 @@ describe('create() over-cap discount', () => {
     expect(insert.params[26]).toBe(1000000);  // full requested recorded
   });
 
-  it('an authorized user (discount.approve) applies the full over-cap discount inline', async () => {
+  it('a user the rule names under "Approved by" applies the full over-cap discount inline', async () => {
     const { svc, issued } = createHarness(200000, true);
     const r: any = await svc.create(
       { lead_id: 1, fee_minor: 2000000, discount_type: 'amount', discount_value: 1000000, payment_plan: 'full', course_id: 5 },
@@ -130,6 +135,12 @@ describe('approve / reject the over-cap discount', () => {
     const r: any = await svc.rejectDiscount(77, { remarks: 'too high' }, { id: 5 }, {} as never);
     expect(r.discount_approval_status).toBe('rejected');
     expect(r.discount_minor).toBe(200000); // stays at the cap
+  });
+
+  it('a user the rule does NOT name under "Approved by" can neither approve nor reject', async () => {
+    const { svc } = decideHarness(PENDING, [5]);
+    await expect(svc.approveDiscount(77, {}, { id: 6 }, {} as never)).rejects.toThrow(/Branch Manager.*Discount Master/);
+    await expect(svc.rejectDiscount(77, { remarks: 'no' }, { id: 6 }, {} as never)).rejects.toThrow(/Approved by/);
   });
 
   it('approving something not pending is a 400', async () => {

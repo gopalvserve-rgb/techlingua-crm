@@ -1,7 +1,22 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, Optional } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 import { RbacDataService } from '../rbac/rbac-data.service';
 import { applyPct, rupeesToMinor } from '../common/money.util';
+import { DiscountMasterService, approverRolesOf } from './discount-master.service';
+import { capMinor as dmCapMinor } from './discount-master.util';
+
+/**
+ * 16 Dec 2026 — Gopal: "only Discount Master would apply everywhere … put approval in Discount
+ * Master, everything should be linked with Discount Master". The ENFORCER below (guardFor /
+ * assertAllowed — quotation lines, invoice lines, enrolment, Add level) no longer reads
+ * finance_setting: it resolves the Discount Master rule for the line's branch / vertical /
+ * course / level, and a discount above it passes only for a user that rule names under
+ * "Approved by" (Super Admin always). The finance_setting table and its screen API are kept
+ * (no data is dropped; migration 148 moved its limits into the Discount Master), but nothing
+ * enforces them any more. Where no Discount Master is wired (bare unit tests) the legacy
+ * finance_setting check below still runs, unchanged.
+ */
+export interface DiscountScope { branchId?: number | null; courseId?: number | null; courseLevelId?: number | null }
 
 /**
  * FINANCE SETTINGS — the discount / scholarship / capping-limit config, and the ENFORCER
@@ -67,6 +82,7 @@ export class FinanceSettingsService {
   constructor(
     private readonly db: DatabaseService,
     private readonly rbac: RbacDataService,
+    @Optional() private readonly discounts?: DiscountMasterService,
   ) {}
 
   private async orgId(): Promise<number> {
@@ -243,9 +259,29 @@ export class FinanceSettingsService {
    * ONCE, then `enforce()` can be called per line without re-querying. Throws
    * BadRequestException naming the breach when a normal user exceeds the cap.
    */
-  async guardFor(verticalId: number | null, userId: number): Promise<{
+  async guardFor(verticalId: number | null, userId: number, where: DiscountScope = {}): Promise<{
     enforce: (kind: DiscountKind, base: number, discount: number, label?: string) => void;
   }> {
+    if (this.discounts) {
+      const ctx = {
+        branch_id: where.branchId ?? null, vertical_id: verticalId ?? null,
+        course_id: where.courseId ?? null, course_level_id: where.courseLevelId ?? null,
+      };
+      const cap = await this.discounts.resolveCap(ctx);
+      const mayExceed = cap ? await this.discounts.canApprove(userId, ctx) : true;
+      return {
+        enforce: (_kind, base, discount, label) => {
+          if (!cap || mayExceed || discount <= 0) return;
+          const max = dmCapMinor(cap, base);
+          if (max == null || discount <= max) return;
+          const lim = [cap.max_percent != null ? `${Number(cap.max_percent)}%` : null,
+            cap.max_amount_minor != null ? `₹${(Number(cap.max_amount_minor) / 100).toFixed(2)}` : null].filter(Boolean).join(' / ');
+          const msg = `The discount is above the Discount Master limit of ${lim} (max ₹${(max / 100).toFixed(2)} on this amount). `
+            + `Only ${approverRolesOf(cap).join(', ')} (or Super Admin) can give more.`;
+          throw new BadRequestException(label ? `${label}: ${msg}` : msg);
+        },
+      };
+    }
     const caps = await this.effective(verticalId);
     const canOverride = await this.userCanOverride(userId);
     return {
@@ -258,8 +294,8 @@ export class FinanceSettingsService {
   }
 
   /** Convenience one-shot for a single discount (enrolment). */
-  async assertAllowed(p: { verticalId: number | null; userId: number; kind: DiscountKind; base: number; discount: number; label?: string }): Promise<void> {
-    const g = await this.guardFor(p.verticalId, p.userId);
+  async assertAllowed(p: { verticalId: number | null; userId: number; kind: DiscountKind; base: number; discount: number; label?: string } & DiscountScope): Promise<void> {
+    const g = await this.guardFor(p.verticalId, p.userId, { branchId: p.branchId, courseId: p.courseId, courseLevelId: p.courseLevelId });
     g.enforce(p.kind, p.base, p.discount, p.label);
   }
 }

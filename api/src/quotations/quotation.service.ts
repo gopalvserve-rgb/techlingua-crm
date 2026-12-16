@@ -89,9 +89,11 @@ export class QuotationService {
   private async enforceDiscountCaps(
     verticalId: number, userId: number,
     items: Array<{ computed: LineComputed }>,
+    branchId: number | null = null,
   ): Promise<void> {
     if (!this.finance) return;
-    const guard = await this.finance.guardFor(verticalId, userId);
+    // 16 Dec 2026 — the Discount Master rule for this branch + vertical (not Finance Settings).
+    const guard = await this.finance.guardFor(verticalId, userId, { branchId });
     items.forEach((it, i) =>
       guard.enforce('discount', it.computed.gross_minor, it.computed.discount_minor, `Line ${i + 1}`));
   }
@@ -286,7 +288,7 @@ export class QuotationService {
     if (!leadId) throw new BadRequestException('Choose the lead this quotation is for.');
     const lead = await this.leadInScope(leadId, scope);
     const items = this.normaliseItems(dto?.items);
-    await this.enforceDiscountCaps(Number(lead.vertical_id), me.id, items);
+    await this.enforceDiscountCaps(Number(lead.vertical_id), me.id, items, Number(lead.branch_id) || null);
     const totals = computeTotals(items.map((i) => i.computed));
     const orgId = await this.orgId();
     const validUntil = this.validUntil(dto?.valid_until);
@@ -322,7 +324,7 @@ export class QuotationService {
       discount_value: i.discount_type === 'percent' ? Number(i.discount_value) : Number(i.discount_minor),
       tax_pct: Number(i.tax_pct),
     })));
-    await this.enforceDiscountCaps(Number(cur.vertical_id), me.id, items);
+    await this.enforceDiscountCaps(Number(cur.vertical_id), me.id, items, Number(cur.branch_id) || null);
     const totals = computeTotals(items.map((i) => i.computed));
     const validUntil = this.validUntil(dto?.valid_until ?? cur.valid_until);
 
@@ -357,7 +359,7 @@ export class QuotationService {
       discount_value: i.discount_type === 'percent' ? Number(i.discount_value) : Number(i.discount_minor),
       tax_pct: Number(i.tax_pct),
     })));
-    await this.enforceDiscountCaps(Number(cur.vertical_id), me.id, items);
+    await this.enforceDiscountCaps(Number(cur.vertical_id), me.id, items, Number(cur.branch_id) || null);
     const totals = computeTotals(items.map((i) => i.computed));
     const orgId = await this.orgId();
     const validUntil = this.validUntil(dto?.valid_until ?? cur.valid_until);

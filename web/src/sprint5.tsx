@@ -895,7 +895,7 @@ export function EnrolmentModal(props: {
 function SaleClosureModal({ prefill, onClose, onSaved }: { prefill?: any; onClose: () => void; onSaved?: () => void }) {
   const ref = useRef_();
   const meta = useFetch<any>('/enrolments/meta');
-  const approvals = meta.data?.approvals;
+  const approvals = liveApprovals(meta.data?.approvals);
   const [lead, setLead] = useState<number | undefined>(prefill?.lead_id);
   const [leadLabel, setLeadLabel] = useState<string>(prefill?.lead_name ?? '');
   const [leadRow, setLeadRow] = useState<any>(null);
@@ -1078,7 +1078,7 @@ function EnrolmentEditModal({ initial, prefill, onClose, onSaved }: {
   const feeMinor = parseRupees(fee);
   const discMinor = parseRupees(discount);
   const netMinor = feeMinor !== null && discMinor !== null ? Math.max(0, feeMinor - discMinor) : 0;
-  const approvals = meta.data?.approvals;
+  const approvals = liveApprovals(meta.data?.approvals);
 
   /** Picking a course fills the fee from the Course master — the same meta.fee the lead
    *  sheet reads. Editable, because a closure is where a discount actually happens. */
@@ -1189,8 +1189,7 @@ function EnrolmentEditModal({ initial, prefill, onClose, onSaved }: {
             <div className="fld">
               <label htmlFor="e-discount">Discount (₹)</label>
               <input id="e-discount" className="ainp" value={discount} onChange={(e) => setDiscount(e.target.value)} placeholder="0.00" />
-              {approvals?.enabled && approvals.steps.some((s: any) => s.key === 'discount')
-                ? <div className="fhint">A discount above the configured threshold needs a manager's approval.</div> : null}
+              <div className="fhint">A discount above the Discount Master limit is held for approval by the people that rule names.</div>
             </div>
             <div className="fld">
               <label htmlFor="e-net">Net fee</label>
@@ -2534,23 +2533,30 @@ export function ApprovalPolicyCard() {
               </select>
               <div className="fhint">Approvers: {(s.roles ?? []).join(', ') || '—'}</div>
             </div>
-            {s.key === 'discount' && (
-              <div className="fld">
-                <label htmlFor="ap-thresh">…when the discount is above (%)</label>
-                <input id="ap-thresh" className="ainp" type="number" min={0} max={100}
-                  value={String(s.discount_pct_over ?? 10)} disabled={!p.enabled}
-                  onChange={(e) => setStep('discount', { discount_pct_over: Number(e.target.value) })} />
-                <div className="fhint">Strictly above — a discount of exactly this much does not need a nod.</div>
-              </div>
-            )}
           </div>
         ))}
+        {/* 16 Dec 2026 — Gopal: "put approval in Discount Master". The "Discount above threshold" step is
+            gone; a discount above its limit is approved by the people its Discount Master rule names. */}
+        <p className="sub" style={{ margin: '4px 0 12px' }} data-testid="ap-discount-moved">
+          <Ic k="rupee" /> Discount limits and who approves going above them are set per rule in <b>Finance › Discount Master</b>.
+        </p>
         <button className="btn primary" disabled={busy} onClick={save}><Ic k="check" />{busy ? 'Saving…' : 'Save'}</button>
       </div>
     </div>
   );
 }
 
+
+/**
+ * The approvals policy as the enrolment forms should read it: ON only if the master switch is on
+ * AND at least one step is on. 16 Dec 2026 — with the "Discount above threshold" step moved to the
+ * Discount Master, a policy can be switched on with no step left, and the form must not then say
+ * "Submit for approval" for an enrolment that nobody has to approve.
+ */
+function liveApprovals(p: any): any {
+  if (!p) return p;
+  return { ...p, enabled: !!p.enabled && (p.steps ?? []).some((s: any) => s?.enabled) };
+}
 
 /* ---- Counselor Performance: target vs achieved + trend (client 12 Nov 2026) ---- */
 

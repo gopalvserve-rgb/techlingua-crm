@@ -277,7 +277,7 @@ const APP_FULL: ModuleItem[] = [
     // branch/vertical/course (most-specific-wins). An over-cap discount is held for approval by an
     // authorized user (discount.approve = Academic Admin / Org / Super Admin) on the same screen.
     { id: 'discounts', label: 'Discount Master', spec: { dyn: 'discountMaster',
-      sub: 'Maximum discount a counsellor can give, by % and by ₹, for all branches or a specific branch, vertical or course. Anything above the cap waits for approval.' } },
+      sub: 'The one place discounts are limited — enrolment, quotation, invoice. Maximum % and ₹ for all branches or a branch, vertical, course or level; anything above waits for the roles the rule names under "Approved by".' } },
     { id: 'revenue', label: 'Revenue', spec: { dyn: 'revenueView',
       sub: 'Revenue two ways — money collected (after refunds) and fees billed — by branch, vertical, course, counsellor, payment mode, day or month.' } },
     { id: 'refunds', label: 'Refunds', spec: { dyn: 'refundsList',
@@ -511,11 +511,8 @@ const APP_FULL: ModuleItem[] = [
     // client 5 Nov 2026 — Fee Invoice Template Builder (versions, per-branch defaults, live PDF preview)
     { id: 'invoicebuilder', label: 'Fee Invoice Builder', spec: { dyn: 'invoiceTemplateBuilder',
       sub: 'Design the fee invoice: branding, fields, fee table columns, totals, payment details, footer and terms — drag to arrange, live A4 preview, publish versions, per-branch templates.' } },
-    // Client request — Finance Settings: discount / scholarship / capping limit, BOTH by
-    // percentage and by amount, org-wide or per vertical. Enforced everywhere a discount
-    // is applied (quotation line, enrolment). Only a permitted user changes the caps.
-    { id: 'finance', label: 'Finance Settings', spec: { dyn: 'financeSettings',
-      sub: 'Maximum discount and scholarship, by % and by ₹, for the whole organisation or one vertical.' } },
+    // Finance Settings (discount / scholarship / capping limit) removed 16 Dec 2026 — Gopal: "only
+    // Discount Master would apply everywhere". Limits + approvers live in Finance › Discount Master.
   ] },
 
   /* ---------------- Help & Support ---------------- */

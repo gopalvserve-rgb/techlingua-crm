@@ -1,10 +1,6 @@
 import 'reflect-metadata';
-import { PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
 import { BadRequestException } from '@nestjs/common';
 import { FinanceSettingsService, EffectiveCaps } from './finance-settings.service';
-import { FinanceSettingsController } from './finance-settings.controller';
-import { PERMISSION_KEY } from '../rbac/rbac.decorators';
-import { PERMISSION_CATALOG } from '../rbac/permission-catalog';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -150,43 +146,16 @@ describe('finance — save validation & persistence', () => {
   });
 });
 
-describe('finance — RBAC census', () => {
-  it('every controller route is guarded by a permission', () => {
-    const proto = FinanceSettingsController.prototype as any;
-    for (const m of Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor')) {
-      if (typeof proto[m] !== 'function') continue;
-      if (Reflect.getMetadata(METHOD_METADATA, proto[m]) === undefined) continue;
-      expect(Reflect.getMetadata(PERMISSION_KEY, proto[m])).toBeTruthy();
-    }
+describe('finance — the retired Finance Settings screen (16 Dec 2026)', () => {
+  it('no /finance/settings controller is registered any more — the Discount Master is the one limit', () => {
+    const mod = readFileSync(join(__dirname, 'finance.module.ts'), 'utf8');
+    expect(mod).not.toMatch(/controllers: \[[^\]]*FinanceSettingsController/);
+    expect(mod).toMatch(/controllers: \[FinanceDashboardController, DiscountMasterController\]/);
   });
 
-  it('every permission the routes name exists in the catalog', () => {
-    const keys = new Set(PERMISSION_CATALOG.flatMap((m) => m.actions.map((a) => `${m.module}.${a}`)));
-    const proto = FinanceSettingsController.prototype as any;
-    for (const m of Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor')) {
-      const k = Reflect.getMetadata(PERMISSION_KEY, proto[m]);
-      if (k) expect(keys.has(k)).toBe(true);
-    }
-    expect(keys.has('finance.read')).toBe(true);
-    expect(keys.has('finance.manage')).toBe(true);
-    expect(keys.has('finance.override')).toBe(true);
-  });
-
-  it('reads are finance.read; the write (change the cap) is finance.manage', () => {
-    const proto = FinanceSettingsController.prototype as any;
-    const permOf = (m: string) => Reflect.getMetadata(PERMISSION_KEY, proto[m]);
-    expect(permOf('all')).toBe('finance.read');
-    expect(permOf('effective')).toBe('finance.read');
-    expect(permOf('save')).toBe('finance.manage');
-  });
-
-  it('migration 045 grants finance.manage to the admin roles and NOT to the Counsellor', () => {
+  it('migration 045 never let the Counsellor change or exceed the old cap (history kept)', () => {
     const sql = readFileSync(join(__dirname, '..', '..', 'db', 'migrations', '045_finance_settings.sql'), 'utf8');
-    expect(sql).toMatch(/\('finance\.manage',\s*'Super Admin'/);
-    expect(sql).toMatch(/\('finance\.manage',\s*'Organization Admin'/);
-    // the Counsellor must not be able to change the cap
     expect(sql).not.toMatch(/\('finance\.manage',\s*'Counsellor'/);
-    // ...nor exceed it
     expect(sql).not.toMatch(/\('finance\.override',\s*'Counsellor'/);
   });
 });

@@ -286,8 +286,12 @@ export class InvoiceService {
     if (!rawItems || !rawItems.length) throw new BadRequestException('An invoice needs at least one line item.');
     const items = this.normaliseItems(rawItems, supply);
 
-    if (this.finance) {
-      const guard = await this.finance.guardFor(Number(ctx.vertical_id), me.id);
+    // 16 Dec 2026 — the Discount Master rule for this branch + vertical. An invoice raised from an
+    // enrolment with its own default line carries the enrolment's discount, which already went
+    // through the Discount Master (and its approval) when the enrolment was saved — not re-checked.
+    const fromEnrolmentDefaults = !!dto?.enrolment_id && !(Array.isArray(dto?.items) && dto.items.length);
+    if (this.finance && !fromEnrolmentDefaults) {
+      const guard = await this.finance.guardFor(Number(ctx.vertical_id), me.id, { branchId: ctx.branch_id != null ? Number(ctx.branch_id) : null });
       items.forEach((it, i) => guard.enforce('discount', it.computed.gross_minor, it.computed.discount_minor, `Line ${i + 1}`));
     }
     const totals = computeGstTotals(items.map((i) => i.computed));

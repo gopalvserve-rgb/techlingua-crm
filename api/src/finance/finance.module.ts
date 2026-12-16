@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { DatabaseModule } from '../database/database.module';
-import { FinanceSettingsController } from './finance-settings.controller';
 import { FinanceSettingsService } from './finance-settings.service';
 import { FinanceDashboardController } from './finance-dashboard.controller';
 import { FinanceDashboardService } from './finance-dashboard.service';
@@ -15,7 +14,9 @@ import { DiscountMasterService } from './discount-master.service';
  */
 @Module({
   imports: [DatabaseModule],
-  controllers: [FinanceSettingsController, FinanceDashboardController, DiscountMasterController],
+  // FinanceSettingsController (GET/POST /finance/settings) retired 16 Dec 2026 — the Discount Master is
+  // the only discount limit; FinanceSettingsService stays as the one enforcer, now backed by it.
+  controllers: [FinanceDashboardController, DiscountMasterController],
   providers: [FinanceSettingsService, FinanceDashboardService, DiscountMasterService],
   exports: [FinanceSettingsService, FinanceDashboardService, DiscountMasterService],
 })

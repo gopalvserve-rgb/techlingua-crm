@@ -20,6 +20,10 @@ export interface DiscountCapRow {
   course_level_id?: number | null;
   max_percent: number | null;
   max_amount_minor: number | null;
+  /** "Approved by" role names (16 Dec 2026). NULL/omitted = the default approver list. */
+  approver_roles?: string[] | null;
+  /** The rule's name, for messages / the approval queue. */
+  name?: string | null;
 }
 
 export interface CapCtx {

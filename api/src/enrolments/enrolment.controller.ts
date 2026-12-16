@@ -93,23 +93,24 @@ export class EnrolmentController {
 
   /* -------- OVER-CAP DISCOUNT APPROVAL (dev/103) — Discount Master enforcement -------- */
 
-  /** The pending over-cap discount queue — scoped. discount.approve = Academic Admin/admin. */
+  /** The pending over-limit discount queue — scoped, and only the rows whose Discount Master
+   *  rule names one of the caller's roles under "Approved by" (16 Dec 2026). */
   @Get('discount-approvals')
-  @RequirePermission('discount.approve')
-  discountQueue(@CurrentScope() scope: ResolvedScope) {
-    return this.svc.pendingDiscountApprovals(scope);
+  @RequirePermission('discount.read')
+  discountQueue(@CurrentScope() scope: ResolvedScope, @CurrentUser() me: Me) {
+    return this.svc.pendingDiscountApprovals(scope, Number(me.id));
   }
 
   /** APPROVE the over-cap discount → the full requested discount applies + Net/Due recompute. */
   @Post(':id/discount/approve')
-  @RequirePermission('discount.approve')
+  @RequirePermission('discount.read')
   approveDiscount(@Param('id', ParseIntPipe) id: number, @Body() dto: any, @CurrentUser() me: Me, @CurrentScope() scope: ResolvedScope) {
     return this.svc.approveDiscount(id, dto, me, scope);
   }
 
   /** REJECT the over-cap discount → the discount stays at the cap (remarks required). */
   @Post(':id/discount/reject')
-  @RequirePermission('discount.approve')
+  @RequirePermission('discount.read')
   rejectDiscount(@Param('id', ParseIntPipe) id: number, @Body() dto: any, @CurrentUser() me: Me, @CurrentScope() scope: ResolvedScope) {
     return this.svc.rejectDiscount(id, dto, me, scope);
   }
