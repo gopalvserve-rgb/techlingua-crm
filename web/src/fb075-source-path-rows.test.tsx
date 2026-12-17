@@ -16,10 +16,10 @@ import { groupLeadSources } from './dyn';
 
 // the live Vikaspuri rows (read-only, 17 Dec): two org-wide "Meta" entries on two verticals, each
 // with its own per-campaign copy
-const META_INSTA = { id: 79, name: 'Meta', master_source_id: 1, branch_id: 40, branch_name: 'Vikaspuri', vertical_id: 38, vertical_name: 'Insta Infotech', pipeline_id: 31, campaign_id: null, lead_count: 4, leads_this_month: 1 };
-const META_BCL = { id: 94, name: 'Meta', master_source_id: 1, branch_id: 40, branch_name: 'Vikaspuri', vertical_id: 39, vertical_name: 'British College', pipeline_id: 32, campaign_id: null, lead_count: 2, leads_this_month: 2 };
-const META_INSTA_CAMP = { id: 82, name: 'Meta', master_source_id: 1, branch_id: 40, vertical_id: 38, pipeline_id: 31, campaign_id: 71, campaign_name: 'InstaJD', lead_count: 0, leads_this_month: 0 };
-const META_BCL_CAMP = { id: 83, name: 'Meta', master_source_id: 1, branch_id: 40, vertical_id: 39, pipeline_id: 32, campaign_id: 72, campaign_name: 'BCLJD', lead_count: 0, leads_this_month: 0 };
+const META_BCL = { id: 79, name: 'Meta', master_source_id: 1, branch_id: 40, branch_name: 'Vikaspuri', vertical_id: 38, vertical_name: 'BCL VKP', pipeline_id: 31, campaign_id: null, lead_count: 4, leads_this_month: 1 };
+const META_INSTA = { id: 94, name: 'Meta', master_source_id: 1, branch_id: 40, branch_name: 'Vikaspuri', vertical_id: 39, vertical_name: 'INSTA VKP', pipeline_id: 32, campaign_id: null, lead_count: 2, leads_this_month: 2 };
+const META_BCL_CAMP = { id: 82, name: 'Meta', master_source_id: 1, branch_id: 40, vertical_id: 38, pipeline_id: 31, campaign_id: 71, campaign_name: 'BCL Meta', lead_count: 0, leads_this_month: 0 };
+const META_INSTA_CAMP = { id: 83, name: 'Meta', master_source_id: 1, branch_id: 40, vertical_id: 39, pipeline_id: 32, campaign_id: 72, campaign_name: 'Insta Meta', lead_count: 0, leads_this_month: 0 };
 
 describe('FB-2026-075 — a source name per Branch › Vertical › Pipeline', () => {
   it('keeps BOTH "Meta" entries — the second one no longer disappears behind the first', () => {
@@ -32,14 +32,14 @@ describe('FB-2026-075 — a source name per Branch › Vertical › Pipeline', (
   it('lists only that path\'s campaigns under each entry', () => {
     const rows = groupLeadSources([META_INSTA, META_BCL, META_INSTA_CAMP, META_BCL_CAMP]);
     expect(rows).toHaveLength(2);
-    const insta = rows.find((r) => r.vertical_id === 38)!;
-    const bcl = rows.find((r) => r.vertical_id === 39)!;
-    expect(insta.campaigns).toEqual(['InstaJD']);
-    expect(bcl.campaigns).toEqual(['BCLJD']);
+    const bcl = rows.find((r) => r.vertical_id === 38)!;
+    const insta = rows.find((r) => r.vertical_id === 39)!;
+    expect(insta.campaigns).toEqual(['Insta Meta']);
+    expect(bcl.campaigns).toEqual(['BCL Meta']);
   });
 
   it('still folds a per-campaign copy into the master entry on its own path', () => {
-    const rows = groupLeadSources([META_INSTA, META_INSTA_CAMP]);
+    const rows = groupLeadSources([META_BCL, META_BCL_CAMP]);
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe(79);
     expect(rows[0].members).toHaveLength(2);
@@ -49,20 +49,20 @@ describe('FB-2026-075 — a source name per Branch › Vertical › Pipeline', (
 
   it('folds a copy into an "All branches" master entry when there is none on its path', () => {
     const allBranches = { id: 10, name: 'Website', master_source_id: 5, branch_id: null, vertical_id: null, pipeline_id: null, campaign_id: null, lead_count: 7 };
-    const copy = { id: 11, name: 'Website', master_source_id: 5, branch_id: 40, vertical_id: 38, pipeline_id: 31, campaign_id: 73, campaign_name: 'InstaJD', lead_count: 0 };
+    const copy = { id: 11, name: 'Website', master_source_id: 5, branch_id: 40, vertical_id: 38, pipeline_id: 31, campaign_id: 73, campaign_name: 'BCL Webform', lead_count: 0 };
     const rows = groupLeadSources([allBranches, copy]);
     expect(rows).toHaveLength(1);
     expect(rows[0].id).toBe(10);
-    expect(rows[0].campaigns).toEqual(['InstaJD']);
+    expect(rows[0].campaigns).toEqual(['BCL Webform']);
   });
 
   it('gives a campaign-only source with no master entry on its path its own line', () => {
-    const copyA = { id: 87, name: 'Website', master_source_id: 5, branch_id: 40, vertical_id: 40, pipeline_id: 33, campaign_id: 75, campaign_name: 'JDW', lead_count: 1, leads_this_month: 1 };
-    const copyB = { id: 88, name: 'Website', master_source_id: 5, branch_id: 40, vertical_id: 39, pipeline_id: 32, campaign_id: 76, campaign_name: 'BCLW', lead_count: 2, leads_this_month: 0 };
+    const copyA = { id: 87, name: 'Website', master_source_id: 5, branch_id: 40, vertical_id: 40, pipeline_id: 33, campaign_id: 75, campaign_name: 'Techno Webform', lead_count: 1, leads_this_month: 1 };
+    const copyB = { id: 88, name: 'Website', master_source_id: 5, branch_id: 40, vertical_id: 39, pipeline_id: 32, campaign_id: 76, campaign_name: 'Insta Webform', lead_count: 2, leads_this_month: 0 };
     const rows = groupLeadSources([copyA, copyB]);
     expect(rows).toHaveLength(2);
-    expect(rows.find((r) => r.vertical_id === 40)!.campaigns).toEqual(['JDW']);
-    expect(rows.find((r) => r.vertical_id === 39)!.campaigns).toEqual(['BCLW']);
+    expect(rows.find((r) => r.vertical_id === 40)!.campaigns).toEqual(['Techno Webform']);
+    expect(rows.find((r) => r.vertical_id === 39)!.campaigns).toEqual(['Insta Webform']);
     // no master row in the group, so the counts are the copy's own
     expect(rows.find((r) => r.vertical_id === 39)!.lead_count).toBe(2);
   });
@@ -77,8 +77,8 @@ describe('FB-2026-075 — a source name per Branch › Vertical › Pipeline', (
   });
 
   it('sorts by name, then branch, then vertical, so the two Metas sit together', () => {
-    const rows = groupLeadSources([META_BCL, { ...META_INSTA, name: 'Meta' }, { id: 3, name: 'JustDial', master_source_id: 3, branch_id: 40, vertical_id: 38, pipeline_id: 31, campaign_id: null }]);
+    const rows = groupLeadSources([META_INSTA, META_BCL, { id: 3, name: 'JustDial', master_source_id: 3, branch_id: 40, vertical_id: 38, pipeline_id: 31, campaign_id: null }]);
     expect(rows.map((r) => r.name)).toEqual(['JustDial', 'Meta', 'Meta']);
-    expect(rows.slice(1).map((r) => r.vertical_name)).toEqual(['British College', 'Insta Infotech']);
+    expect(rows.slice(1).map((r) => r.vertical_name)).toEqual(['BCL VKP', 'INSTA VKP']);
   });
 });
