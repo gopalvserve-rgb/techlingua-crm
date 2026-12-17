@@ -41,7 +41,8 @@ describe('Fee Management — Sort', () => {
     const sel = screen.getByLabelText('Sort fee dues') as HTMLSelectElement;
     expect([...sel.options].map((o) => o.textContent)).toEqual([
       'Newest first', 'Oldest first', 'Most overdue first', 'Next due date',
-      'Due fee: high to low', 'Due fee: low to high', 'Student (A-Z)', 'Enrolment no.',
+      // FB-2026-077 (16 Dec 2026) renamed the column, so the sort reads 'Current due' too
+      'Current due: high to low', 'Current due: low to high', 'Student (A-Z)', 'Enrolment no.',
     ]);
   });
 

@@ -592,8 +592,8 @@ export function FeeDuesScreen() {
             <option value="oldest">Oldest first</option>
             <option value="overdue">Most overdue first</option>
             <option value="due_date">Next due date</option>
-            <option value="amount">Due fee: high to low</option>
-            <option value="amount_asc">Due fee: low to high</option>
+            <option value="amount">Current due: high to low</option>
+            <option value="amount_asc">Current due: low to high</option>
             <option value="student">Student (A-Z)</option>
             <option value="enrolment">Enrolment no.</option>
           </select>
@@ -610,13 +610,13 @@ export function FeeDuesScreen() {
           net_fee: (Number(r.net_fee_minor ?? r.amount_minor) / 100).toFixed(2),
           fee_plan: r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '',
           instalments_due: r.due_count ?? 1,
-          due_fee: (Number(r.outstanding_minor) / 100).toFixed(2),
-          balance: (Number(r.balance_minor ?? r.outstanding_minor) / 100).toFixed(2),
+          current_due: (Number(r.outstanding_minor) / 100).toFixed(2),
+          total_balance: (Number(r.balance_minor ?? r.outstanding_minor) / 100).toFixed(2),
           status: r.course_status_label || r.course_status || '',
           ageing: (BUCKET_BADGE[r.bucket]?.[0]) ?? r.bucket, days_overdue: r.overdue_days,
           student: r.student_name, trainer: r.trainer_name || '', owner: r.owner_name || '', source: r.source,
         })))} onRefresh={after} />}
-        cols={['Student', 'Phone & Actions', 'Roll Number', 'Enrolment', 'Branch', 'Vertical', 'Course', 'Level', 'Enrolment Date', 'Next Due Date', 'Total Fee', 'Net Fee', 'Fee Plan', 'Due Fee', 'Balance', 'Payment Status', 'Status', 'Ageing', 'Days overdue', 'Trainer', 'Owner', 'Actions']}
+        cols={['Student', 'Phone & Actions', 'Roll Number', 'Enrolment', 'Branch', 'Vertical', 'Course', 'Level', 'Enrolment Date', 'Next Due Date', 'Total Fee', 'Net Fee', 'Fee Plan', 'Current Due', 'Total Balance', 'Payment Status', 'Status', 'Ageing', 'Days overdue', 'Trainer', 'Owner', 'Actions']}
         empty="No outstanding dues — every active enrolment is paid up."
         rows={rows.map((r): Cell[] => [
           { node: <div><b className="nm">{r.student_name}</b>{r.source === 'unplanned' ? <div className="sub">No plan</div>
@@ -642,7 +642,10 @@ export function FeeDuesScreen() {
           { mono: fmtINR(Number(r.net_fee_minor ?? r.amount_minor)) },
           r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '—',
           { mono: fmtINR(r.outstanding_minor) },
-          // Balance = enrolment-level Net − everything receipted; also show paid-to-date (client 30-Aug).
+          // Total Balance = enrolment-level Net − everything receipted; also show paid-to-date
+          // (client 30-Aug). FB-2026-077 (16 Dec 2026): "the name of this column is due fee, you can
+          // rename it as current due … and the balance column, rename it as total balance" — the
+          // instalment now due is "Current Due", the whole enrolment's outstanding is "Total Balance".
           { node: (() => {
               const bal = Number(r.balance_minor ?? r.outstanding_minor);
               const paid = Number(r.enrolment_paid_minor ?? r.paid_minor ?? 0);
