@@ -2495,6 +2495,54 @@ function Kanban() {
   );
 }
 
+/**
+ * FB-2026-075 (client, 15 Dec 2026): "he is OVERRIDING, this branch-wise, vertical-wise separate is
+ * not creating, taking the same name again, this is the problem."
+ *
+ * Nothing was overridden in the data — the API has allowed one source name per
+ * Branch > Vertical > Pipeline since 12 Nov (HierarchyService.assertSourceNameFree) — but this list
+ * folded every row sharing the canonical m_source into ONE line, so his second "Meta" (a different
+ * vertical) disappeared behind the first and the Campaigns column mixed both verticals' campaigns.
+ *
+ * A group is now one canonical source ON ONE PATH. A per-campaign copy still folds into the master
+ * entry it came from: the entry on exactly its path, else an "All branches" entry (blank path), else
+ * it stands on its own line showing only its own campaign.
+ */
+export function groupLeadSources(list: any[]): any[] {
+  const canon = (so: any) => (Number(so.master_source_id) > 0
+    ? `m${so.master_source_id}` : `n${String(so.name ?? '').trim().toLowerCase()}`);
+  const pathOf = (so: any) => `${so.branch_id ?? ''}/${so.vertical_id ?? ''}/${so.pipeline_id ?? ''}`;
+  const keyOf = (so: any) => `${canon(so)}|${pathOf(so)}`;
+  const all = list ?? [];
+  const masters = all.filter((so) => so.campaign_id == null);
+  const groupKey = (so: any) => {
+    if (so.campaign_id == null) return keyOf(so);
+    const same = masters.filter((m) => canon(m) === canon(so));
+    const exact = same.find((m) => pathOf(m) === pathOf(so));
+    if (exact) return keyOf(exact);
+    const anyPath = same.find((m) => m.branch_id == null && m.vertical_id == null && m.pipeline_id == null);
+    return anyPath ? keyOf(anyPath) : keyOf(so);
+  };
+  const g = new Map<string, any[]>();
+  for (const so of all) {
+    const k = groupKey(so);
+    g.set(k, [...(g.get(k) ?? []), so]);
+  }
+  return [...g.values()].map((members) => {
+    const org = members.find((m) => m.campaign_id == null);
+    const repr = org ?? members[0];
+    const sum = (f: string) => members.reduce((n, m) => n + Number(m[f] ?? 0), 0);
+    return {
+      ...repr, members,
+      campaigns: members.filter((m) => m.campaign_id != null).map((m) => String(m.campaign_name ?? '')).filter(Boolean),
+      lead_count: org ? Number(org.lead_count ?? 0) : sum('lead_count'),
+      leads_this_month: org ? Number(org.leads_this_month ?? 0) : sum('leads_this_month'),
+    };
+  }).sort((a, b) => String(a.name).localeCompare(String(b.name))
+    || String(a.branch_name ?? '').localeCompare(String(b.branch_name ?? ''))
+    || String(a.vertical_name ?? '').localeCompare(String(b.vertical_name ?? '')));
+}
+
 function Sources() {
   const { refreshTick, bump } = useScreen();
   const { can } = useAuth();
@@ -2510,32 +2558,15 @@ function Sources() {
   const sqs = new URLSearchParams();
   if (inc) sqs.set('include_inactive', '1');
   const list = useFetch<any[]>(withScope(`/sources${sqs.toString() ? `?${sqs}` : ''}`, sp), [refreshTick, scopeKey, sqs.toString()]);
-  // ONE row per Lead Source (client, Oct 2026): the org-wide entry and the per-campaign copies made
-  // when it was first used under a campaign share a canonical master id — shown as a single row
-  // whose "Campaigns" column lists where it is used. The org-wide row's counts already include its
-  // copies; a campaign-only source sums its own rows.
-  const rows = (() => {
-    const g = new Map<string, any[]>();
-    for (const so of list.data ?? []) {
-      const k = Number(so.master_source_id) > 0 ? `m${so.master_source_id}` : `n${String(so.name).trim().toLowerCase()}`;
-      g.set(k, [...(g.get(k) ?? []), so]);
-    }
-    return [...g.values()].map((members) => {
-      const org = members.find((m) => m.campaign_id == null);
-      const repr = org ?? members[0];
-      const sum = (f: string) => members.reduce((n, m) => n + Number(m[f] ?? 0), 0);
-      return {
-        ...repr, members,
-        campaigns: members.filter((m) => m.campaign_id != null).map((m) => String(m.campaign_name ?? '')).filter(Boolean),
-        lead_count: org ? Number(org.lead_count ?? 0) : sum('lead_count'),
-        leads_this_month: org ? Number(org.leads_this_month ?? 0) : sum('leads_this_month'),
-      };
-    }).sort((a, b) => String(a.name).localeCompare(String(b.name)))
-      .filter((so: any) => {
-        const fits = (v: unknown, picked: number[]) => !picked.length || v == null || picked.includes(Number(v));
-        return fits(so.branch_id, fBranches) && fits(so.vertical_id, fVerticals) && fits(so.pipeline_id, fPipelines);
-      });
-  })();
+  // ONE row per Lead Source ON ONE Branch > Vertical > Pipeline (client, Oct 2026 + FB-2026-075):
+  // the master entry and the per-campaign copies made when it was first used under a campaign share
+  // a canonical master id — shown as a single row whose "Campaigns" column lists where it is used.
+  // The master row's counts already include its copies; a campaign-only source sums its own rows.
+  const rows = groupLeadSources(list.data ?? [])
+    .filter((so: any) => {
+      const fits = (v: unknown, picked: number[]) => !picked.length || v == null || picked.includes(Number(v));
+      return fits(so.branch_id, fBranches) && fits(so.vertical_id, fVerticals) && fits(so.pipeline_id, fPipelines);
+    });
   const pathCell = (name: unknown, id: unknown) => (id == null ? { node: <span className="sub">All</span> } as Cell : String(name ?? '—'));
   const [view, setView] = useState<any | null>(null);
   const [edit, setEdit] = useState<any | null>(null);
