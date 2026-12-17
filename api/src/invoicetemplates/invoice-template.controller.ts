@@ -87,7 +87,10 @@ export class InvoiceTemplateController {
   @Post('preview')
   @RequirePermission('settings.read')
   async preview(@Body() dto: any, @Res() res: Response) {
-    sendPdf(res, await this.svc.preview(dto?.config, null, dto?.supply), 'invoice-template-preview.pdf');
+    // FB-2026-078 — the template's own branch / vertical travels with the preview, so sample data
+    // prints THAT vertical's name, address, phone and GSTIN instead of the sample institute
+    sendPdf(res, await this.svc.preview(dto?.config, null, dto?.supply,
+      { branch_id: dto?.branch_id, vertical_id: dto?.vertical_id }), 'invoice-template-preview.pdf');
   }
 
   /** Preview an unsaved design with a REAL invoice's data (scope-checked like the invoice PDF). */

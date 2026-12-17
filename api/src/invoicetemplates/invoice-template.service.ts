@@ -3,6 +3,8 @@ import { DatabaseService } from '../database/database.service';
 import { InvoiceTemplateConfig, defaultConfig, sanitizeConfig } from './template-config';
 import { InvoiceTplData, loadInvoiceTplData, sampleTplData } from './template-data';
 import { renderInvoiceTemplate } from './template-render';
+// FB-2026-078 — the ONE institute resolver the fee receipt already uses (vertical > branch > org)
+import { institute } from '../doctemplates/builder-data';
 
 /**
  * FEE INVOICE TEMPLATE BUILDER (client 5 Nov 2026) — templates, versions, publishing, defaults
@@ -223,10 +225,48 @@ export class InvoiceTemplateService {
     return renderInvoiceTemplate(config, data);
   }
 
-  /** Builder preview: an unsaved design rendered with sample data or with a real invoice. */
-  async preview(rawConfig: unknown, gi: any | null, supply?: string): Promise<Buffer> {
+  /**
+   * Builder preview: an unsaved design rendered with sample data or with a real invoice.
+   *
+   * FB-2026-078 (client, 16 Dec 2026, on the invoice builder this time) — "this name is wrong,
+   * this address is wrong … vertical has changed, this Insta VKP is also a vertical, look, this
+   * name is still coming, British College of Language … by default it is picking up from the
+   * vertical, then call it from the vertical." It was the same hard-coded sample institute that
+   * FB-2026-068(a) fixed for the fee receipt: with no invoice picked, the preview printed
+   * `sampleTplData`, whose seller is "British College of Language", whatever vertical the
+   * template was built for. A template scoped to a branch / vertical now previews with THAT
+   * vertical's identity — display name, billing address, phone (its callback number when it has
+   * no other), email and GSTIN — so "blank = the invoice's vertical" shows what it will print.
+   */
+  async preview(rawConfig: unknown, gi: any | null, supply?: string,
+                scope: { branch_id?: unknown; vertical_id?: unknown } = {}): Promise<Buffer> {
     const cfg = sanitizeConfig(rawConfig);
     const data = gi ? await this.invoiceData(gi) : sampleTplData(supply === 'inter' ? 'inter' : 'intra');
+    if (!gi) await this.applyScopeIdentity(data, scope);
     return renderInvoiceTemplate(cfg, data, { title: 'Invoice template preview' });
+  }
+
+  /**
+   * FB-2026-078 — put the template's own branch / vertical on the sample seller. Every identity
+   * line is replaced, blank included: a vertical with no billing address of its own prints none,
+   * rather than the sample's address filling a gap the vertical has not filled (FB-2026-072).
+   */
+  private async applyScopeIdentity(data: InvoiceTplData, scope: { branch_id?: unknown; vertical_id?: unknown }): Promise<void> {
+    const num = (v: unknown) => (v === undefined || v === null || String(v).trim() === '' ? null : Number(v));
+    const branchId = num(scope.branch_id); const verticalId = num(scope.vertical_id);
+    if (!branchId && !verticalId) return;
+    try {
+      const inst = await institute(this.db, branchId, verticalId);
+      data.seller = {
+        ...data.seller,
+        name: inst.institute_name, address: inst.institute_address, phone: inst.institute_phone,
+        email: inst.institute_email, gstin: inst.institute_gstin,
+        branch: inst.branch_name, vertical: inst.vertical_name,
+      };
+      data.vars = {
+        ...data.vars,
+        institute_name: inst.institute_name, branch_name: inst.branch_name, vertical_name: inst.vertical_name,
+      };
+    } catch { /* a preview must still render */ }
   }
 }

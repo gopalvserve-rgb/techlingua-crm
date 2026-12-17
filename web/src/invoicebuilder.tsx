@@ -237,7 +237,10 @@ export function InvoiceTemplateBuilder() {
         const [kind, val] = previewWith.split(':');
         const path = kind === 'invoice' ? `/invoice-templates/preview/invoice/${val}` : '/invoice-templates/preview';
         const res = await fetch(`/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${getToken()}` },
-          body: JSON.stringify({ config: cfg, supply: kind === 'sample' ? val : undefined }) });
+          // FB-2026-078 — the template's own scope travels with the preview, so sample data prints
+          // the SELECTED vertical's name, address, phone and GSTIN, not the sample institute
+          body: JSON.stringify({ config: cfg, supply: kind === 'sample' ? val : undefined,
+            branch_id: branchId ? Number(branchId) : undefined, vertical_id: verticalId ? Number(verticalId) : undefined }) });
         if (!res.ok) throw new Error(`Preview failed (${res.status})`);
         const url = URL.createObjectURL(await res.blob());
         if (dead) { URL.revokeObjectURL(url); return; }
@@ -246,7 +249,9 @@ export function InvoiceTemplateBuilder() {
       } catch (e) { if (!dead) toast((e as Error).message, true); } finally { if (!dead) setRendering(false); }
     }, 600);
     return () => { dead = true; clearTimeout(t); };
-  }, [cfgKey, previewWith]); // eslint-disable-line react-hooks/exhaustive-deps
+    // FB-2026-078 — re-render when the branch / vertical it applies to changes, so picking
+    // "Insta VKP" shows Insta Infotech's own identity straight away
+  }, [cfgKey, previewWith, branchId, verticalId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => { if (lastUrl.current) URL.revokeObjectURL(lastUrl.current); }, []);
 
   const confirmDiscard = async () => !dirty || await askConfirm('You have unsaved changes to this template. Discard them?');
@@ -523,9 +528,20 @@ export function InvoiceTemplateBuilder() {
 
       {/* CENTRE — the live A4 invoice */}
       <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+        {/* FB-2026-078 (client, 16 Dec 2026): "what is coming between this and this? what is this
+            for? I don't know" and "the name that we gave it once, it is not being renamed … from
+            where will it be renamed?" The name box IS the rename, but this heading was
+            `flex: 1; min-width: 0` beside a 210px picker and two buttons, so on his 1440px screen
+            it was squeezed to an empty 25px sliver with the badges behind it — a mystery box, not
+            a name. It now keeps its own width and says what it is; the toolbar wraps instead. */}
         <div className="card-head" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <h3 style={{ flex: 1, minWidth: 0 }}><Ic k="doc" />
-            {tpl ? <input className="ainp" style={{ maxWidth: 260, fontWeight: 600 }} value={name} disabled={ro} onChange={(e) => { setName(e.target.value); setDirty(true); }} aria-label="Template name" data-testid="ib-name" /> : 'Fee Invoice Builder'}
+          <h3 style={{ flex: '1 1 320px', minWidth: 260, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}><Ic k="doc" />
+            {tpl ? <>
+              <span className="sub" style={{ fontSize: 11, textTransform: 'uppercase', letterSpacing: 0.4 }}>Name</span>
+              <input className="ainp" style={{ flex: '0 1 260px', minWidth: 170, fontWeight: 600 }} value={name} disabled={ro}
+                onChange={(e) => { setName(e.target.value); setDirty(true); }} aria-label="Template name" data-testid="ib-name"
+                placeholder="Template name" title="Type a new name here, then Save draft" />
+            </> : 'Fee Invoice Builder'}
             {tpl && <span className={`bdg ${(STATUS_BADGE[tpl.status] ?? ['', 'b-gray'])[1]}`} style={{ marginLeft: 8 }}>{(STATUS_BADGE[tpl.status] ?? [tpl.status])[0]}{tpl.published_version_no ? ` · v${tpl.published_version_no}` : ''}</span>}
             {tpl?.is_default && <span className="bdg b-indigo" style={{ marginLeft: 4 }}>Default · {scopeLabel(tpl)}</span>}
             {dirty && <span className="bdg b-amber" style={{ marginLeft: 4 }}>Unsaved changes</span>}
