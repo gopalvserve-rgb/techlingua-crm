@@ -222,10 +222,7 @@ export function TemplateManagement() {
           <div className="card-head"><h3><Ic k={m === 'Finance' ? 'rupee' : m === 'Students' ? 'students' : m === 'Academics' ? 'book' : m === 'HR' ? 'users' : 'award'} />{m}</h3></div>
           <div className="card-pad">
             {m === 'Finance' ? (
-              <div className="tm-doc">
-                <div className="tm-doc-head"><div><b>Fee Invoice</b> <span className="sub">· its own builder (fee table, GST, payment, versions) · branch-wise and vertical-wise</span></div>
-                  <a className="btn sm primary" href={`${location.pathname.replace(/\/[^/]+$/, '')}/invoicebuilder`} data-testid="tpl-open-builder"><Ic k="grid" />Open invoice builder</a></div>
-              </div>
+              <InvoiceDocRow />
             ) : null}
             {types.filter((t) => t.module === m).map(docRow)}
           </div>
@@ -235,6 +232,107 @@ export function TemplateManagement() {
       {legacyEdit ? <TemplateEditModal tpl={legacyEdit} onClose={() => setLegacyEdit(null)} onSaved={reload} /> : null}
       {print ? <PrintModal type={print} onClose={() => setPrint(null)} /> : null}
     </>
+  );
+}
+
+/* ======================================================= the Fee Invoice row */
+
+const builderHref = (tplId?: number) =>
+  `${location.pathname.replace(/\/[^/]+$/, '')}/invoicebuilder${tplId ? `?tpl=${tplId}` : ''}`;
+
+/**
+ * FB-2026-034(e) — the LAST item on the client's oldest note (1 Dec 2026), after (a) the header /
+ * logo box, (d) the signature + seal and (f) the branch/vertical-wise invoice template:
+ *
+ *   "you will give option in template setup — delete it, the LOWER one, delete it, and give
+ *    option HERE … here you have given option here of your new template, then create new
+ *    template, create new template BRANCH WISE, do one, two, four, ten, whatever you want to do,
+ *    we will create here."
+ *
+ * The Fee Invoice was the one document on Template Setup with no templates listed and no "New
+ * template" button — just a link into its builder, where the only way to start one was an
+ * unscoped "+ New" that made a whole-organisation template you then had to re-scope by hand.
+ * It now reads exactly like every other document on this screen: its templates, where each one
+ * applies, and ONE "New template" that asks for the branch and the vertical up front. The
+ * unscoped "+ New" inside the builder is gone — that is the lower option he asked us to delete.
+ */
+function InvoiceDocRow() {
+  const { can } = useAuth();
+  const [tick, setTick] = useState(0);
+  const list = useFetch<any[]>('/invoice-templates', [tick]);
+  const [adding, setAdding] = useState(false);
+  const rows = list.data ?? [];
+  const manage = can('settings.update');
+  return (
+    <div className="tm-doc" data-testid="tm-doc-fee_invoice">
+      <div className="tm-doc-head">
+        <div style={{ minWidth: 0 }}><b>Fee Invoice</b> <span className="sub">· its own builder (fee table, GST, payment, versions) · branch-wise and vertical-wise</span></div>
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <a className="btn sm" href={builderHref()} data-testid="tpl-open-builder"><Ic k="grid" />Open invoice builder</a>
+          {manage ? <button className="btn sm primary" onClick={() => setAdding(true)} data-testid="tm-new-fee_invoice"><Ic k="plus" />New template</button> : null}
+        </div>
+      </div>
+      {rows.length === 0 ? <div className="sub" style={{ padding: '6px 2px' }}>No template yet — it prints with the built-in layout.</div> : (
+        <div className="tbl-scroll"><table className="tbl">
+          <thead><tr><th>Template</th><th>Applies to</th><th>Status</th><th>Version</th><th>Updated</th><th /></tr></thead>
+          <tbody>{rows.map((x: any) => (
+            <tr key={x.id} data-testid={`tm-inv-tpl-${x.id}`}>
+              <td><b>{x.name}</b>{x.is_default ? <span className="bdg b-indigo" style={{ marginLeft: 6 }}>Default</span> : null}</td>
+              <td>{scopeLabel(x)}</td>
+              <td><span className={`bdg ${STATUS[x.status]?.[1] ?? 'b-gray'}`}>{STATUS[x.status]?.[0] ?? x.status}</span></td>
+              <td>{x.published_version_no ? `v${x.published_version_no}` : '—'}</td>
+              <td className="sub">{fmtDateTimeIST(x.updated_at)}{x.updated_by_name ? ` · ${x.updated_by_name}` : ''}</td>
+              <td><div className="rowacts"><a className="btn sm primary" href={builderHref(Number(x.id))} data-testid={`tm-inv-open-${x.id}`}><Ic k="grid" />Open builder</a></div></td>
+            </tr>
+          ))}</tbody>
+        </table></div>
+      )}
+      {adding ? <NewInvoiceTemplate onClose={() => setAdding(false)} onCreated={() => setTick((t) => t + 1)} /> : null}
+    </div>
+  );
+}
+
+/** Name + where it applies, asked BEFORE the template exists — "create new template branch wise". */
+function NewInvoiceTemplate({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const ref = useRef_();
+  const [name, setName] = useState('Fee Invoice');
+  const [branchId, setBranchId] = useState('');
+  const [verticalId, setVerticalId] = useState('');
+  const [layout, setLayout] = useState('professional');
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const t = await api.post<any>('/invoice-templates', {
+        name: name.trim(), layout,
+        branch_id: branchId ? Number(branchId) : null, vertical_id: verticalId ? Number(verticalId) : null,
+      });
+      onCreated(); onClose();
+      toast('Template created — design it, then Publish.');
+      location.href = builderHref(Number(t.id));
+    } catch (e) { toast((e as Error).message, true); setBusy(false); }
+  };
+  return (
+    <div className="add-scrim"><div className="add-modal" style={{ maxWidth: 520 }}>
+      <div className="ah"><h3><Ic k="plus" />New Fee Invoice template</h3><button className="ax" onClick={onClose} aria-label="Close"><Ic k="x" /></button></div>
+      <div className="abody">
+        <Row label="Template name"><input className="ainp" value={name} onChange={(e) => setName(e.target.value)} data-testid="tm-inv-name" /></Row>
+        <Row label="Branch" hint="Blank = every branch">
+          <select className="ainp" value={branchId} onChange={(e) => { setBranchId(e.target.value); setVerticalId(''); }} data-testid="tm-inv-branch">
+            <option value="">All branches</option>{ref.branches.map((b: any) => <option key={b.id} value={b.id}>{b.name}</option>)}</select>
+        </Row>
+        <Row label="Vertical" hint="Blank = every vertical in that branch">
+          <select className="ainp" value={verticalId} onChange={(e) => setVerticalId(e.target.value)} data-testid="tm-inv-vertical">
+            <option value="">All verticals</option>
+            {ref.verticals.filter((v: any) => !branchId || String(v.branch_id) === branchId).map((v: any) => <option key={v.id} value={v.id}>{v.name}</option>)}</select>
+        </Row>
+        <Row label="Start from"><select className="ainp" value={layout} onChange={(e) => setLayout(e.target.value)}>
+          <option value="professional">Professional</option><option value="minimal">Minimal</option><option value="detailed">Detailed</option></select></Row>
+        <div className="fhint">Make one per branch and vertical. When an invoice matches more than one published default, the most specific wins: vertical, then branch, then all branches.</div>
+      </div>
+      <div className="af"><button className="btn" onClick={onClose}>Cancel</button>
+        <button className="btn primary" disabled={busy || !name.trim()} onClick={() => void save()} data-testid="tm-inv-create"><Ic k="plus" />Create and open builder</button></div>
+    </div></div>
   );
 }
 

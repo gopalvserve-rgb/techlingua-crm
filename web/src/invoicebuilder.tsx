@@ -59,6 +59,8 @@ export const scopeLabel = (t: { branch_name?: string | null; vertical_name?: str
   [t?.branch_name, t?.vertical_name].filter(Boolean).join(' › ') || 'all branches';
 const scopeWords = (t: { branch_name?: string | null; vertical_name?: string | null } | null | undefined): string =>
   (t?.branch_name || t?.vertical_name) ? ` of ${scopeLabel(t)}` : '';
+/** FB-2026-034(e) — templates are STARTED on Template Setup, where the scope is asked for. */
+const setupHref = () => `${location.pathname.replace(/\/[^/]+$/, '')}/templates`;
 
 /* ------------------------------------------------------------ small widgets */
 
@@ -205,9 +207,14 @@ export function InvoiceTemplateBuilder() {
   const versions = useFetch<any[]>(selId ? `/invoice-templates/${selId}/versions` : null, [selId, verTick]);
   const templates = list.data ?? [];
 
-  // first load: open the default template (or the first one)
+  // first load: the template Template Setup sent us to (FB-2026-034(e), `?tpl=`), else the
+  // default one, else the first. Read off the URL rather than through ScreenCtx — invoicebuilder
+  // is imported BY dyn.tsx, and a module-level import back would be a cycle.
   useEffect(() => {
-    if (selId == null && templates.length) setSelId(Number((templates.find((t) => t.is_default) ?? templates[0]).id));
+    if (selId != null || !templates.length) return;
+    const want = Number(new URLSearchParams(location.search).get('tpl'));
+    const asked = want > 0 ? templates.find((t) => Number(t.id) === want) : undefined;
+    setSelId(Number((asked ?? templates.find((t) => t.is_default) ?? templates[0]).id));
   }, [templates.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const load = async (id: number) => {
     try {
@@ -267,16 +274,15 @@ export function InvoiceTemplateBuilder() {
       return true;
     } catch (e) { toast((e as Error).message, true); return false; } finally { setBusy(false); }
   };
-  const create = async (from?: number) => {
+  /** Duplicate an existing template — it keeps that template's branch / vertical. */
+  const create = async (from: number) => {
     if (!await confirmDiscard()) return;
-    const nm = await askText(from ? 'Name for the copy' : 'Name for the new invoice template', from ? `Copy of ${name}` : 'Fee Invoice');
+    const nm = await askText('Name for the copy', `Copy of ${name}`);
     if (!nm?.trim()) return;
-    let layout = 'professional';
-    if (!from) layout = (await askText('Start from which layout? Type professional, minimal or detailed', 'professional'))?.trim().toLowerCase() || 'professional';
     try {
-      const t = from ? await api.post<any>(`/invoice-templates/${from}/duplicate`, {}) : await api.post<any>('/invoice-templates', { name: nm.trim(), layout });
-      if (from && nm.trim() !== t.name) await api.patch(`/invoice-templates/${t.id}`, { name: nm.trim() });
-      list.reload(); setSelId(Number(t.id)); toast(from ? 'Template duplicated.' : 'Template created — design it, then Publish.');
+      const t = await api.post<any>(`/invoice-templates/${from}/duplicate`, {});
+      if (nm.trim() !== t.name) await api.patch(`/invoice-templates/${t.id}`, { name: nm.trim() });
+      list.reload(); setSelId(Number(t.id)); toast('Template duplicated.');
     } catch (e) { toast((e as Error).message, true); }
   };
   const act = async (what: 'publish' | 'unpublish' | 'default' | 'delete') => {
@@ -514,7 +520,11 @@ export function InvoiceTemplateBuilder() {
         </div>
         {canEdit && (
           <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
-            <button className="btn sm" type="button" onClick={() => void create()} data-testid="ib-new"><Ic k="plus" />New</button>
+            {/* FB-2026-034(e): "delete it, the LOWER one … give option here … create new template
+                BRANCH WISE." Starting a template is now one place — Template Setup › Fee Invoice ›
+                New template — where the branch and the vertical are asked for up front. Duplicate
+                stays: it copies a template WITH its scope, which is not the same thing. */}
+            <a className="btn sm" href={setupHref()} data-testid="ib-new-at-setup"><Ic k="plus" />New template</a>
             {tpl && <button className="btn sm" type="button" onClick={() => void create(tpl.id)} data-testid="ib-duplicate"><Ic k="copy" />Duplicate</button>}
           </div>
         )}
@@ -574,8 +584,8 @@ export function InvoiceTemplateBuilder() {
         </> : (
           canEdit ? (
             <div>
-              <div className="sub" style={{ marginBottom: 10 }}>Start a fee invoice design from a layout.</div>
-              <button className="btn primary" type="button" onClick={() => void create()} data-testid="ib-start"><Ic k="plus" />New invoice template</button>
+              <div className="sub" style={{ marginBottom: 10 }}>Start a fee invoice design on Template Setup, where you pick the branch and the vertical it applies to.</div>
+              <a className="btn primary" href={setupHref()} data-testid="ib-start"><Ic k="plus" />New invoice template</a>
             </div>
           ) : <div className="empty-note">No template to show.</div>
         )}
