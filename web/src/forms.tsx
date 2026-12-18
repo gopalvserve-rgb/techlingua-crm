@@ -412,6 +412,8 @@ export const SPEC_FORMS: Record<string, { title: string; fields: FormField[] }> 
     F('Full Name', 'text', 1, 0, 'Employee master'), F('Mobile Number', 'tel', 1, 0, 'login identifier'), F('Email ID', 'email', 0, 0, 'optional'), F('Password / Login Method', 'password', 1, 0, 'encrypted / SSO'),
     // FB-2026-004 — the number leads see in SMS ("Counsellor's contact number"); empty = the login mobile
     F('Contact Number for Leads', 'tel', 0, 0, 'optional — used in SMS; empty = the login mobile'),
+    // FB-2026-076 — where this user's WhatsApp notifications go; empty = the login mobile
+    F('WhatsApp Number', 'tel', 0, 0, 'optional — WhatsApp notifications go here; empty = the login mobile'),
     F('System Role', 'roleselect', 1, 0, 'drives permissions'), F('Branch Access', 'multipick', 0, 0, 'select branch(es)', 'branches'),
     F('Vertical Access', 'multipick', 0, 0, 'optional', 'verticals'),
     // Client (Aug 2026) — a USER's reporting manager (distinct from the task-level Report To).
@@ -709,6 +711,7 @@ export const SAVERS: Record<string, (vals: Vals, ids: Ids, extra?: SaveExtra) =>
       phone: need(vals['Mobile Number'], 'Mobile Number is required'),
       email: vals['Email ID'] || undefined,
       contact_phone: vals['Contact Number for Leads'] || undefined,
+      whatsapp_phone: vals['WhatsApp Number'] || undefined,
       password: need(vals['Password / Login Method'], 'Password is required'),
       // MULTI-BRANCH: one user_assignment per selected branch (blank branches = one org-wide row).
       assignments: ids['System Role'] ? buildUserAssignments(ids['System Role'], parseIdCsv(vals['Branch Access']), parseVertCsv(vals['Vertical Access'])) : [],

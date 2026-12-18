@@ -4153,6 +4153,7 @@ function Users() {
               initialVals: {
                 'Full Name': edit.name ?? '', 'Email ID': edit.email ?? '', 'Mobile Number': edit.phone ?? '',
                 'Contact Number for Leads': edit.contact_phone ?? '',
+                'WhatsApp Number': edit.whatsapp_phone ?? '',
                 'System Role': edit.role_names ?? '',
                 'Branch Access': branchCsv,
                 'Vertical Access': vertCsv,
@@ -4172,6 +4173,7 @@ function Users() {
                   email: vals['Email ID'] || null,
                   phone: vals['Mobile Number'] || null,
                   contact_phone: vals['Contact Number for Leads'] || null,
+                  whatsapp_phone: vals['WhatsApp Number'] || null,
                   ...(vals['Password / Login Method'] ? { password: vals['Password / Login Method'] } : {}),
                   // Reconcile: send the FULL desired set. The API deactivates old assignments and
                   // re-inserts these, so ticking/un-ticking a branch adds/removes it; `extra`

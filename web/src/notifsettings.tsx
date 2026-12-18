@@ -115,7 +115,7 @@ export function NotificationSettings() {
                 <button className="btn sm" onClick={() => void askDesktop()} data-testid="nset-desktop-perm">
                   <Ic k="check" />{perm === 'granted' ? 'Desktop alerts allowed on this browser' : 'Allow desktop alerts on this browser'}
                 </button>
-                <span className="fhint">Each user allows desktop alerts once on their own browser. Email and WhatsApp go to the address / mobile on the user’s profile.</span>
+                <span className="fhint">Each user allows desktop alerts once on their own browser. Email goes to the address on the user’s profile; WhatsApp goes to the <b>WhatsApp Number</b> on Administration › Users › Edit user, and to their login mobile while that is empty.</span>
               </div>
             </>
           )}
@@ -124,7 +124,14 @@ export function NotificationSettings() {
 
       <div className="card">
         <div className="card-head"><h3><Ic k="list" />Events</h3></div>
-        <div className="scroll-x">
+        {/* FB-2026-076 (client, 16 Dec 2026): "here you can put a view of the table … it is going
+            up the entire screen." Twenty-odd events of identical checkboxes scroll past and the
+            column header (ON / BELL / POP-UP / … / WHATSAPP) goes with them, so half way down
+            there is no telling which tick is which. `.scroll-x` was its own scrollport, which is
+            what stopped `thead th{position:sticky}` resolving against the page. `.tbl-scroll` is
+            the post-FB-2026-009 no-op box: the PAGE stays the one scroller (his earlier ask on
+            three screens) and the header now sticks to the top of it. */}
+        <div className="tbl-scroll">
           <table className="tbl nset-tbl" data-testid="nset-rules">
             <thead><tr>
               <th>Event</th><th>On</th>{CHANNELS.map(([k, l]) => <th key={k}>{l}</th>)}

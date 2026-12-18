@@ -83,6 +83,8 @@ export interface CreateUserDto {
   email?: string;
   /** FB-2026-004 — the number leads see in SMS ("Counsellor's phone"); empty = the login mobile. */
   contact_phone?: string | null;
+  /** FB-2026-076 — where this user's WhatsApp notifications go; empty = the login mobile. */
+  whatsapp_phone?: string | null;
   password?: string;
   assignments?: Array<{
     role_id: number; branch_id?: number | null; vertical_id?: number | null;
@@ -103,6 +105,19 @@ export class UsersService {
     if (!t) return null;
     const digits = t.replace(/[^0-9]/g, '');
     if (digits.length < 6 || digits.length > 15) throw new BadRequestException('Enter a valid contact number (6–15 digits).');
+    return t.slice(0, 24);
+  }
+
+  /**
+   * FB-2026-076 (client, 16 Dec 2026): "whenever we create a user, then the WhatsApp number
+   * there … it will be a base, it will be easy." Same rules as the contact number — optional,
+   * 6-15 digits, stored as typed. Empty leaves the staff WhatsApp alert on the login mobile.
+   */
+  static whatsappPhone(v: unknown): string | null {
+    const t = String(v ?? '').trim();
+    if (!t) return null;
+    const digits = t.replace(/[^0-9]/g, '');
+    if (digits.length < 6 || digits.length > 15) throw new BadRequestException('Enter a valid WhatsApp number (6–15 digits).');
     return t.slice(0, 24);
   }
 
@@ -132,7 +147,7 @@ export class UsersService {
     const scopeWhere = `((${where}) OR u.id = $${params.length})`;
     const filterSql = buildUserFilters(filters, params);
     return this.db.query(
-      `SELECT DISTINCT u.id, u.name, u.email, u.phone, u.contact_phone, u.status, u.lead_assignment_enabled, u.created_at,
+      `SELECT DISTINCT u.id, u.name, u.email, u.phone, u.contact_phone, u.whatsapp_phone, u.status, u.lead_assignment_enabled, u.created_at,
               (SELECT COALESCE(string_agg(DISTINCT r.name, ', '), '')
                  FROM user_assignment ra JOIN role r ON r.id = ra.role_id
                 WHERE ra.user_id = u.id AND ra.is_active) AS role_names,
@@ -159,7 +174,7 @@ export class UsersService {
 
   async get(id: number) {
     const user = await this.db.one(
-      `SELECT u.id, u.name, u.email, u.phone, u.contact_phone, u.status, u.mfa_enabled, u.lead_assignment_enabled, u.created_at,
+      `SELECT u.id, u.name, u.email, u.phone, u.contact_phone, u.whatsapp_phone, u.status, u.mfa_enabled, u.lead_assignment_enabled, u.created_at,
               u.report_to_id, m.name AS report_to_name
          FROM "user" u LEFT JOIN "user" m ON m.id = u.report_to_id
         WHERE u.id = $1 AND u.deleted_at IS NULL`, [id],
@@ -223,6 +238,8 @@ export class UsersService {
       const userId = u.rows[0].id;
       const cp = UsersService.contactPhone(dto.contact_phone);
       if (cp) await c.query(`UPDATE "user" SET contact_phone = $2 WHERE id = $1`, [userId, cp]);
+      const wp = UsersService.whatsappPhone(dto.whatsapp_phone);
+      if (wp) await c.query(`UPDATE "user" SET whatsapp_phone = $2 WHERE id = $1`, [userId, wp]);
       for (const a of dto.assignments ?? []) {
         await c.query(
           `INSERT INTO user_assignment (user_id, role_id, branch_id, vertical_id, pipeline_id, campaign_id, team_id, created_by)
@@ -272,6 +289,7 @@ export class UsersService {
     }
     if (dto.password) set('password_hash', await bcrypt.hash(dto.password, 10));
     if (dto.contact_phone !== undefined) set('contact_phone', UsersService.contactPhone(dto.contact_phone));
+    if (dto.whatsapp_phone !== undefined) set('whatsapp_phone', UsersService.whatsappPhone(dto.whatsapp_phone));
     // "Reports To": nullable; a non-null target must be an ACTIVE user. Guard against a
     // user reporting to themselves.
     if (dto.report_to_id !== undefined) {

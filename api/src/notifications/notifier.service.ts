@@ -95,10 +95,14 @@ const staffChannel = (key: 'email' | 'sms' | 'whatsapp', label: string): NotifyC
     // line. Every unit test passed because they all drive an in-memory double that
     // never validates a column name — the DEF-S4-01 shape exactly.
     // Found by extending the Sprint-5 schema guard over the notifier in Sprint 6.
-    const u = await db.one<{ email: string | null; mobile: string | null; name: string }>(
-      `SELECT email, phone AS mobile, name FROM "user" WHERE id = $1`, [msg.userId],
+    // FB-2026-076 (client, 16 Dec 2026): "where will we set their WhatsApp number? … whenever we
+    // create a user, then the WhatsApp number there." A user can now carry a WhatsApp number of
+    // its own; it is used for the WhatsApp channel and falls back to the login mobile when empty,
+    // so a user record with nothing filled in behaves exactly as it did before.
+    const u = await db.one<{ email: string | null; mobile: string | null; wa: string | null; name: string }>(
+      `SELECT email, phone AS mobile, whatsapp_phone AS wa, name FROM "user" WHERE id = $1`, [msg.userId],
     );
-    const to = key === 'email' ? u?.email : u?.mobile;
+    const to = key === 'email' ? u?.email : key === 'whatsapp' ? (u?.wa || u?.mobile) : u?.mobile;
     // a staff member with no mobile on file is not an error — just not reachable this way
     if (!to) return;
     const text = msg.body ? `${msg.title} — ${msg.body}` : msg.title;
