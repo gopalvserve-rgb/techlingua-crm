@@ -1,5 +1,5 @@
 import { formatINR } from '../common/money.util';
-import { PdfPage, Rgb, buildPdf, rgb } from '../pdf/pdf.util';
+import { PdfPage, Rgb, buildPdf, rgb, textWidth } from '../pdf/pdf.util';
 import { InvoiceTemplateConfig, fillVars } from './template-config';
 import { InvoiceTplData } from './template-data';
 
@@ -127,7 +127,15 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
        *     reserved only when the title really is drawn in it.
        * And the request: the institute block gets its own left / centre / right, as the title has.
        */
-      const reserve = tAlign === 'right' ? W * 0.42 : 0;
+      // ...and the strip it takes is only as wide as the title block really needs (title, invoice
+      // number, date), not a flat 42% of the page. On his own template that is the difference
+      // between "British College of Langu..." and the whole name.
+      const titleW = Math.max(
+        textWidth(b.title, 17, 'Helvetica-Bold'),
+        textWidth(vars.invoice_number ?? '', 10.5, 'Helvetica-Bold'),
+        textWidth(vars.invoice_date ?? '', fs - 1),
+      ) + 12;
+      const reserve = tAlign === 'right' ? Math.min(W * 0.42, Math.max(90, titleW)) : 0;
       const colX = M; const colW = W - reserve;
       let x = colX; let tw = colW; let ty = hy;
       if (b.show_logo && b.logo) {

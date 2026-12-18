@@ -77,10 +77,26 @@ describe('FB-2026-079 — the invoice header no longer overlaps, and it aligns',
       const d = drawn(renderInvoiceTemplate(cfg, sampleTplData('intra')));
       expect(find(d, 'British College')!.text).toBe(longer);
     }
-    // with the title in the right-hand strip the name is still clipped to fit beside it
+    // with the title in the right-hand strip the name gives way to it, but only by what the
+    // title block actually needs — see the next test
     const right = base('right'); right.branding.institute_name = longer;
     expect(find(drawn(renderInvoiceTemplate(right, sampleTplData('intra'))), 'British College')!.text)
       .toMatch(/\.\.\.$/);
+  });
+
+  it('with the title on the right, the strip it takes is only as wide as the title needs', () => {
+    // his own template: Title position = Right, and "British College of Language" was still cut
+    const cfg = base('right');
+    const d = drawn(renderInvoiceTemplate(cfg, sampleTplData('intra')));
+    expect(find(d, 'British College')!.text).toBe(LONG);     // no ellipsis any more
+    // a longer title claims more of the row — the strip grows with its contents instead of
+    // being a flat 42% whatever is in it
+    const wide = base('right'); wide.branding.title = 'PROFORMA TAX INVOICE CUM RECEIPT';
+    const dw = drawn(renderInvoiceTemplate(wide, sampleTplData('intra')));
+    const stripLeft = (dd: Drawn[], t: string) => find(dd, t)!.x;
+    expect(stripLeft(dw, 'PROFORMA')).toBeLessThan(stripLeft(d, 'FEE INVOICE'));
+    // and it never reaches back over the institute name
+    expect(stripLeft(dw, 'PROFORMA')).toBeGreaterThan(find(dw, 'British College')!.x);
   });
 
   it('"Institute details position" moves the name and its contact lines', () => {
