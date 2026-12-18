@@ -26,13 +26,14 @@ function jpegOf(dataUrl: string): Buffer | null {
   return PdfPage.measure(b) ? b : null;
 }
 /** draw a JPEG or PNG data URL fitted into (maxW × maxH); returns the drawn size */
-function drawImg(p: PdfPage, dataUrl: string, x: number, y: number, maxW: number, maxH: number, alignRight = false): { w: number; h: number } {
+function drawImg(p: PdfPage, dataUrl: string, x: number, y: number, maxW: number, maxH: number, align: 'left' | 'center' | 'right' | boolean = 'left'): { w: number; h: number } {
   const buf = jpegOf(dataUrl);
   if (!buf) return { w: 0, h: 0 };
   const info = PdfPage.measure(buf)!;
   const s = Math.min(maxW / info.width, maxH / info.height);
   const w = info.width * s; const h = info.height * s;
-  p.image(buf, alignRight ? x + maxW - w : x, y, w, h);
+  const a = align === true ? 'right' : align === false ? 'left' : align;
+  p.image(buf, a === 'right' ? x + maxW - w : a === 'center' ? x + (maxW - w) / 2 : x, y, w, h);
   return { w, h };
 }
 
@@ -106,26 +107,61 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       else p.rect(0, 0, PW, 4, hex(accent));
       const tc = band ? hex(b.header_text) : INK;
       const sub = band ? mix(b.header_text, 0.25) : MUTED;
-      let x = M; let hy = top + (band ? 20 : 4);
-      if (b.show_logo && b.logo) { const dim = drawImg(p, b.logo, M, hy, 110, 52); if (dim.w) x = M + dim.w + 12; }
+      const hy = top + (band ? 20 : 4);
+      const tAlign = b.title_align;
+      const iAlign = b.institute_align;
+      /**
+       * FB-2026-079 (Md Alam, 16 Dec 2026, Administration › Fee Invoice Builder): "look at how it
+       * is OVERRIDING, it came up, it should come down … this British college language is cut, it
+       * has gone out, give the option to set it … like [the fee receipt builder] have made their
+       * own, so that people can do a big left, right, wherever they want".
+       *
+       * Two faults, both here:
+       *  1. the title block was drawn across the WHOLE width at the institute block's own y
+       *     whatever its alignment, so a CENTRED title printed straight on top of the institute
+       *     name — "FEE INVOICE" over "British College of Langu...". It now shares the top row
+       *     only when it is right-aligned; left and centre print BELOW the header, which is what
+       *     the fee-receipt builder already does (`doctemplates/builder-render.ts`);
+       *  2. the name and the contact lines were clipped at a fixed 58% of the width even when
+       *     nothing shared the row — that is the institute name being cut off. The strip is now
+       *     reserved only when the title really is drawn in it.
+       * And the request: the institute block gets its own left / centre / right, as the title has.
+       */
+      const reserve = tAlign === 'right' ? W * 0.42 : 0;
+      const colX = M; const colW = W - reserve;
+      let x = colX; let tw = colW; let ty = hy;
+      if (b.show_logo && b.logo) {
+        if (iAlign === 'center') {
+          const dim = drawImg(p, b.logo, colX, hy, colW, 40, 'center');
+          if (dim.h) ty = hy + dim.h + 4;
+        } else {
+          const dim = drawImg(p, b.logo, colX, hy, 110, 52, iAlign === 'right' ? 'right' : 'left');
+          if (dim.w) { tw = Math.max(60, colW - dim.w - 12); if (iAlign !== 'right') x = colX + dim.w + 12; }
+        }
+      }
       const name = b.institute_name || data.seller.name || data.org_name;
-      const leftW = W * 0.58 - (x - M);
-      p.text(PdfPage.clip(name, leftW, 16, 'Helvetica-Bold'), x, hy + 14, { size: 16, font: 'Helvetica-Bold', color: tc });
-      let ly = hy + 27;
-      const line = (s: string) => { if (s && s.trim()) { p.text(PdfPage.clip(s, leftW, fs - 1), x, ly, { size: fs - 1, color: sub }); ly += fs + 1.5; } };
+      p.text(PdfPage.clip(name, tw, 16, 'Helvetica-Bold'), x, ty + 14, { size: 16, font: 'Helvetica-Bold', color: tc, align: iAlign, width: tw });
+      let ly = ty + 27;
+      const line = (s: string) => { if (s && s.trim()) { p.text(PdfPage.clip(s, tw, fs - 1), x, ly, { size: fs - 1, color: sub, align: iAlign, width: tw }); ly += fs + 1.5; } };
       line(b.tagline);
       if (b.branch_name && data.seller.branch) line(`${data.seller.branch} branch`);
       line(b.address || data.seller.address);
       line([b.phone || data.seller.phone, b.email || data.seller.email, b.website].filter(Boolean).join('  ·  '));
       const gst = b.gstin || data.seller.gstin; if (gst) line(`GSTIN: ${gst}`);
-      // title block
-      const align = b.title_align;
-      const tx = align === 'left' ? M : M; const tw = W;
-      const titleY = align === 'left' ? Math.max(ly + 6, hy + 14) : hy + 14;
-      p.text(b.title, tx, titleY, { size: 17, font: 'Helvetica-Bold', color: band ? tc : hex(accent), align, width: tw });
-      p.text(vars.invoice_number, tx, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: tc, align, width: tw });
-      if (vars.invoice_date) p.text(vars.invoice_date, tx, titleY + 29, { size: fs - 1, color: sub, align, width: tw });
-      y = Math.max(band ? bandH + 14 : ly + 10, align === 'left' ? titleY + 40 : 0, y);
+      // title block — in the reserved right-hand strip, or on its own row under the header
+      if (tAlign === 'right') {
+        const tx = M + colW; const titleY = hy + 14;
+        p.text(b.title, tx, titleY, { size: 17, font: 'Helvetica-Bold', color: band ? tc : hex(accent), align: 'right', width: reserve });
+        p.text(vars.invoice_number, tx, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: tc, align: 'right', width: reserve });
+        if (vars.invoice_date) p.text(vars.invoice_date, tx, titleY + 29, { size: fs - 1, color: sub, align: 'right', width: reserve });
+        y = Math.max(band ? bandH + 14 : ly + 10, y);
+      } else {
+        const titleY = Math.max(band ? bandH + 14 : ly + 10, y) + 13;
+        p.text(b.title, M, titleY, { size: 17, font: 'Helvetica-Bold', color: hex(accent), align: tAlign, width: W });
+        p.text(vars.invoice_number, M, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: INK, align: tAlign, width: W });
+        if (vars.invoice_date) p.text(vars.invoice_date, M, titleY + 29, { size: fs - 1, color: MUTED, align: tAlign, width: W });
+        y = titleY + 40;
+      }
       if (!band) { p.line(M, y - 4, PW - M, y - 4, { color: RULE }); y += 6; }
     },
     invoice_info: () => {

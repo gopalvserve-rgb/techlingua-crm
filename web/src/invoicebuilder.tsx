@@ -21,7 +21,7 @@ export interface TplConfig {
   page: { size: 'A4' | 'Letter'; orientation: 'portrait' | 'landscape'; margin: number };
   branding: { institute_name: string; tagline: string; title: string; show_logo: boolean; logo: string; branch_name: boolean;
     address: string; phone: string; email: string; website: string; gstin: string; header_bg: string; header_text: string; accent: string;
-    title_align: 'left' | 'right' | 'center' };
+    title_align: 'left' | 'right' | 'center'; institute_align: 'left' | 'right' | 'center' };
   sections: Array<{ key: string; visible: boolean; title: string }>;
   invoice_fields: Field[]; student_fields: Field[]; payment_fields: Field[];
   columns: Field[]; extra_rows: Array<{ description: string; amount: string }>; summary: Field[];
@@ -353,7 +353,8 @@ export function InvoiceTemplateBuilder() {
           <Row label="Tagline (optional)"><input className="ainp" value={cfg.branding.tagline} disabled={ro} onChange={(e) => setB({ tagline: e.target.value })} /></Row>
           <div className="form-grid">
             <Row label="Invoice title"><input className="ainp" value={cfg.branding.title} disabled={ro} onChange={(e) => setB({ title: e.target.value })} data-testid="ib-title" /></Row>
-            <Row label="Title position"><select className="ainp" value={cfg.branding.title_align} disabled={ro} onChange={(e) => setB({ title_align: e.target.value as any })}><option value="right">Right</option><option value="left">Left</option><option value="center">Centre</option></select></Row>
+            <Row label="Title position" hint="Right = beside the institute details; Left / Centre = on its own line under them"><select className="ainp" value={cfg.branding.title_align} disabled={ro} onChange={(e) => setB({ title_align: e.target.value as any })} data-testid="ib-title-align"><option value="right">Right</option><option value="left">Left</option><option value="center">Centre</option></select></Row>
+            <Row label="Institute details position" hint="Logo, name, address and GSTIN"><select className="ainp" value={cfg.branding.institute_align} disabled={ro} onChange={(e) => setB({ institute_align: e.target.value as any })} data-testid="ib-inst-align"><option value="left">Left</option><option value="center">Centre</option><option value="right">Right</option></select></Row>
           </div>
           <Toggle label="Show logo" on={cfg.branding.show_logo} disabled={ro} onChange={(v) => setB({ show_logo: v })} />
           <ImageIn label="Logo" value={cfg.branding.logo} disabled={ro} onChange={(v) => setB({ logo: v })} testid="ib-logo" />

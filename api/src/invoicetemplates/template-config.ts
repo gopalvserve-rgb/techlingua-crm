@@ -121,6 +121,8 @@ export interface InvoiceTemplateConfig {
     institute_name: string; tagline: string; title: string; show_logo: boolean; logo: string;
     branch_name: boolean; address: string; phone: string; email: string; website: string; gstin: string;
     header_bg: string; header_text: string; accent: string; title_align: 'left' | 'right' | 'center';
+    /** FB-2026-079: where the institute block (logo, name, address) sits across the header. */
+    institute_align: 'left' | 'right' | 'center';
   };
   sections: Array<{ key: SectionKey; visible: boolean; title: string }>;
   invoice_fields: FieldDef[];
@@ -150,7 +152,7 @@ export function defaultConfig(layout: InvoiceTemplateConfig['layout'] = 'profess
       institute_name: '', tagline: '', title: 'TAX INVOICE', show_logo: true, logo: '',
       branch_name: true, address: '', phone: '', email: '', website: '', gstin: '',
       header_bg: minimal ? '#ffffff' : '#4f46e5', header_text: minimal ? '#111827' : '#ffffff', accent: '#4f46e5',
-      title_align: 'right',
+      title_align: 'right', institute_align: 'left',
     },
     sections: SECTION_CATALOG.map((s) => ({
       key: s.key, title: s.key === 'fee_table' ? 'Fee Details' : s.key === 'payment' ? 'Payment Details'
@@ -238,6 +240,7 @@ export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
       address: str(b.address, 300), phone: str(b.phone, 60), email: str(b.email, 120), website: str(b.website, 120), gstin: str(b.gstin, 20),
       header_bg: color(b.header_bg, d.branding.header_bg), header_text: color(b.header_text, d.branding.header_text),
       accent: color(b.accent, d.branding.accent), title_align: oneOf(b.title_align, ['left', 'right', 'center'] as const, 'right'),
+      institute_align: oneOf(b.institute_align, ['left', 'right', 'center'] as const, 'left'),
     },
     sections,
     invoice_fields: ordered(r.invoice_fields, INVOICE_FIELDS),
