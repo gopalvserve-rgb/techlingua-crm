@@ -70,8 +70,17 @@ export class InvoiceService {
 
   /* --------------------------------------------------------------- normalise */
 
-  /** Turn UI/machine items into exact integer GST lines for a given supply type. */
-  normaliseItems(raw: unknown, supply: 'intra' | 'inter'): NormItem[] {
+  /**
+   * Turn UI/machine items into exact integer GST lines for a given supply type.
+   *
+   * FB-2026-082 (client, 18 Dec 2026): "GST is our by default, whether we click it or not …
+   * 50,000 is the total amount … now look, here the grand total is 59,000, 18% GST is
+   * automatically added … if it is off, then GST should not be calculated." `gst` is the SELLING
+   * VERTICAL's policy (migration 150). When it is off, every line is taxed at 0% whatever the
+   * caller sent — the switch is the vertical's, not the caller's, so a stale screen, an import or
+   * a hand-made API call cannot put tax back on an invoice the institute does not charge it on.
+   */
+  normaliseItems(raw: unknown, supply: 'intra' | 'inter', gst?: { enabled: boolean; pct: number }): NormItem[] {
     const list = Array.isArray(raw) ? raw : [];
     if (!list.length) throw new BadRequestException('An invoice needs at least one line item.');
     if (list.length > 50) throw new BadRequestException('An invoice is limited to 50 line items.');
@@ -99,8 +108,10 @@ export class InvoiceService {
       if (!Number.isFinite(discount_value) || discount_value < 0) throw new BadRequestException(`Line ${n}: a discount cannot be negative.`);
       if (discount_type === 'percent' && discount_value > 100) throw new BadRequestException(`Line ${n}: a percentage discount cannot exceed 100%.`);
 
-      const gst_pct = Number(String(r?.gst_pct ?? 0).trim() || 0);
-      if (!Number.isFinite(gst_pct) || gst_pct < 0 || gst_pct > 100) throw new BadRequestException(`Line ${n}: GST must be between 0 and 100%.`);
+      const sent = Number(String(r?.gst_pct ?? 0).trim() || 0);
+      if (!Number.isFinite(sent) || sent < 0 || sent > 100) throw new BadRequestException(`Line ${n}: GST must be between 0 and 100%.`);
+      // FB-2026-082 — GST off on this vertical means 0% on every line, full stop.
+      const gst_pct = gst && !gst.enabled ? 0 : sent;
 
       const computed = computeGstLine({ qty, unit_price_minor, discount_type, discount_value, gst_pct }, supply);
       return {
@@ -284,7 +295,9 @@ export class InvoiceService {
       ? dto.items
       : ctx.defaultItems;
     if (!rawItems || !rawItems.length) throw new BadRequestException('An invoice needs at least one line item.');
-    const items = this.normaliseItems(rawItems, supply);
+    // FB-2026-082 — the selling vertical decides whether this invoice carries GST at all.
+    const gstPolicy = { enabled: ctx.seller_gst_enabled !== false, pct: Number(ctx.seller_gst_pct ?? 18) };
+    const items = this.normaliseItems(rawItems, supply, gstPolicy);
 
     // 16 Dec 2026 — the Discount Master rule for this branch + vertical. An invoice raised from an
     // enrolment with its own default line carries the enrolment's discount, which already went
@@ -329,7 +342,13 @@ export class InvoiceService {
   async issue(id: number, me: { id: number }, scope: ResolvedScope) {
     const gi = await this.get(id, scope);
     if (gi.status !== 'draft') throw new BadRequestException(`${gi.invoice_no || 'This invoice'} is already ${gi.status}.`);
-    if (!gi.seller_gstin) throw new BadRequestException('Set the GSTIN on this invoice\u2019s Vertical (Administration \u203a Verticals \u203a Edit) or its Branch before issuing a tax invoice.');
+    /**
+     * FB-2026-082 - a GSTIN is what makes a document a TAX invoice, so it is still required for
+     * one. An invoice that carries no tax at all (the vertical does not charge GST, migration
+     * 150) is not a tax invoice and must not be held up for a GSTIN the institute does not have.
+     */
+    const carriesTax = Number(gi.cgst_minor ?? 0) + Number(gi.sgst_minor ?? 0) + Number(gi.igst_minor ?? 0) > 0;
+    if (!gi.seller_gstin && carriesTax) throw new BadRequestException('Set the GSTIN on this invoice\u2019s Vertical (Administration \u203a Verticals \u203a Edit) or its Branch before issuing a tax invoice.');
     // the published invoice design this invoice is issued with — stamped, so republishing a
     // template later never changes an issued invoice (client 5 Nov 2026). FB-2026-034 (f): the
     // vertical's own design wins over the branch's, the same way the document builder resolves.
@@ -483,7 +502,10 @@ export class InvoiceService {
               b.pan AS seller_pan,
               b.name AS branch_name,
               COALESCE(NULLIF(vv.billing_address, ''), b.address) AS seller_address,
-              b.state_id AS seller_state_id
+              b.state_id AS seller_state_id,
+              -- FB-2026-082 (migration 150) — does this vertical charge GST, and at what rate?
+              COALESCE(vv.gst_enabled, TRUE) AS seller_gst_enabled,
+              COALESCE(vv.gst_pct, 18) AS seller_gst_pct
          FROM enrolment e
          JOIN lead l ON l.id = e.lead_id
          JOIN branch b ON b.id = e.branch_id
@@ -499,6 +521,8 @@ export class InvoiceService {
       campaign_id: e.campaign_id, counsellor_id: e.counsellor_id, team_id: e.team_id,
       seller_legal_name: e.seller_legal_name, seller_gstin: e.seller_gstin, seller_pan: e.seller_pan,
       seller_address: e.seller_address, seller_state_id: e.seller_state_id != null ? Number(e.seller_state_id) : null,
+      // FB-2026-082 — the vertical's own GST policy travels with the context
+      seller_gst_enabled: e.seller_gst_enabled !== false, seller_gst_pct: Number(e.seller_gst_pct ?? 18),
       buyer_name: e.lead_name, buyer_email: e.lead_email, buyer_phone: e.lead_phone,
       buyer_address: null, buyer_state_id: e.lead_state_id != null ? Number(e.lead_state_id) : null,
       defaultItems: [
@@ -509,7 +533,9 @@ export class InvoiceService {
           // the enrolment's NET fee (fee - discount) is the taxable value; GST is added ON TOP.
           unit_price_minor: Number(e.net_fee_minor),
           discount_type: 'amount', discount_value: 0,
-          gst_pct: 18,
+          // FB-2026-082 — the VERTICAL's rate, and 0 when that vertical does not charge GST.
+          // This was a hard-coded 18, which is exactly the "whether we click it or not" he saw.
+          gst_pct: e.seller_gst_enabled === false ? 0 : Number(e.seller_gst_pct ?? 18),
         },
         // EXAM FEE (dev/140 item 3) — a SEPARATE, non-discounted line added on top of the net fee,
         // only when the enrolment carries one. GST applies on top like any other line; the invoice
@@ -520,7 +546,7 @@ export class InvoiceService {
           qty: 1,
           unit_price_minor: Number(e.exam_fee_minor),
           discount_type: 'amount', discount_value: 0,
-          gst_pct: 18,
+          gst_pct: e.seller_gst_enabled === false ? 0 : Number(e.seller_gst_pct ?? 18),
         }] : []),
       ],
     };
@@ -536,7 +562,10 @@ export class InvoiceService {
               COALESCE(NULLIF(v.gstin, ''), b.gstin) AS seller_gstin,
               b.pan AS seller_pan,
               COALESCE(NULLIF(v.billing_address, ''), b.address) AS seller_address,
-              b.state_id AS seller_state_id
+              b.state_id AS seller_state_id,
+              -- FB-2026-082 (migration 150) — does this vertical charge GST, and at what rate?
+              COALESCE(v.gst_enabled, TRUE) AS seller_gst_enabled,
+              COALESCE(v.gst_pct, 18) AS seller_gst_pct
          FROM branch b JOIN vertical v ON v.branch_id = b.id
         WHERE b.id = $1::bigint AND v.id = $2::bigint AND b.deleted_at IS NULL AND ${bw}`,
       params,
@@ -548,6 +577,7 @@ export class InvoiceService {
       pipeline_id: null, campaign_id: null, counsellor_id: null, team_id: null,
       seller_legal_name: b.seller_legal_name, seller_gstin: b.seller_gstin, seller_pan: b.seller_pan,
       seller_address: b.seller_address, seller_state_id: b.seller_state_id != null ? Number(b.seller_state_id) : null,
+      seller_gst_enabled: b.seller_gst_enabled !== false, seller_gst_pct: Number(b.seller_gst_pct ?? 18),
       buyer_name: null, buyer_email: null, buyer_phone: null, buyer_address: null, buyer_state_id: null,
       defaultItems: [],
     };

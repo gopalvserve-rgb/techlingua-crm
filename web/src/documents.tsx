@@ -343,6 +343,49 @@ export type VertPayments = { banks: VertBank[]; upi_id: string };
 
 const emptyBank = (active = false): VertBank => ({ name: '', account_no: '', ifsc: '', branch: '', account_holder: '', active });
 
+/**
+ * FB-2026-082 (client, 18 Dec 2026, Administration > Fee Invoice Builder):
+ *
+ *   "GST is our by default, whether we click it or not ... C GST is done, S GST is done, I GST is
+ *    done ... 50,000 is the total amount. Now look, here the grand total is 59,000, 18% GST is
+ *    automatically added. Whether we have turned off the GST - if it is off, then it should not
+ *    be calculated. When we want, the branch in which we will do GST on; if it is off, then GST
+ *    should not be calculated."
+ *
+ * Every fee invoice raised from an enrolment used a hard-coded 18%, and the product had no switch
+ * anywhere to turn it off. GST now belongs to the VERTICAL, beside its GST Number - which is the
+ * granularity he asked for and the place the seller identity already lives.
+ */
+export function VerticalGstEditor({ initial, onChange }: { initial?: { enabled: boolean; pct: string }; onChange: (v: { enabled: boolean; pct: string }) => void }) {
+  const [enabled, setEnabled] = useState<boolean>(initial?.enabled !== false);
+  const [pct, setPct] = useState<string>(initial?.pct ?? '18');
+  const push = (e: boolean, p: string) => { setEnabled(e); setPct(p); onChange({ enabled: e, pct: p }); };
+  return (
+    <div className="fld span2" style={{ marginTop: 4 }}>
+      <label>GST on this vertical&rsquo;s fee invoices</label>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13 }}>
+          <input type="checkbox" checked={enabled} data-testid="vert-gst-enabled"
+            onChange={(e) => push(e.target.checked, pct)} />
+          Charge GST
+        </label>
+        <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, opacity: enabled ? 1 : 0.5 }}>
+          Rate
+          <input className="ainp" style={{ width: 84 }} type="number" min={0} max={100} step={0.5}
+            value={pct} disabled={!enabled} data-testid="vert-gst-pct"
+            onChange={(e) => push(enabled, e.target.value)} />
+          %
+        </label>
+      </div>
+      <div className="fhint">
+        {enabled
+          ? `Fee invoices for this vertical are taxed at ${Number(pct) || 0}% (CGST + SGST within the state, IGST outside it).`
+          : 'No CGST, SGST or IGST is added — the invoice total is the fee. Invoices already issued are not changed.'}
+      </div>
+    </div>
+  );
+}
+
 /** Controlled editor: add-more bank rows with a "Required/active" radio, plus a UPI id field.
  *  Calls onChange with the current value on every edit so the parent can submit it. */
 export function VerticalBanksEditor({ initial, onChange }: { initial?: VertPayments; onChange: (v: VertPayments) => void }) {

@@ -85,6 +85,18 @@ export class HierarchyService {
     if ('callback_phone' in dto) out.callback_phone = HierarchyService.normPhone(dto.callback_phone as string | null);
     if ('billing_address' in dto) out.billing_address = HierarchyService.text(dto.billing_address as string | null, 2000);
     if ('display_name' in dto) out.display_name = HierarchyService.text(dto.display_name as string | null, 200);
+    /**
+     * FB-2026-082 (client, 18 Dec 2026) - "whether we have turned off the GST, if it is off, then
+     * it should not be calculated ... the branch in which we will do GST on". GST lives beside the
+     * GSTIN, on the vertical (migration 150): off means this vertical's fee invoices carry no
+     * CGST / SGST / IGST at all and the grand total is the fee.
+     */
+    if ('gst_enabled' in dto) out.gst_enabled = dto.gst_enabled === true || dto.gst_enabled === 'true';
+    if ('gst_pct' in dto) {
+      const n = Number(dto.gst_pct);
+      if (!Number.isFinite(n) || n < 0 || n > 100) throw new BadRequestException('GST % must be between 0 and 100.');
+      out.gst_pct = n;
+    }
     if ('bank_name' in dto) out.bank_name = HierarchyService.text(dto.bank_name as string | null, 160);
     if ('bank_account_no' in dto) out.bank_account_no = HierarchyService.text(dto.bank_account_no as string | null, 40);
     if ('bank_ifsc' in dto) { const f = HierarchyService.text(dto.bank_ifsc as string | null, 15); out.bank_ifsc = f ? f.toUpperCase() : f; }
@@ -358,7 +370,9 @@ export class HierarchyService {
       ['name', 'code', 'smtp_config', 'gateway_config', 'head_user_id', 'description', 'is_active',
         'gstin', 'billing_address', 'phone', 'email', 'display_name',
         'bank_name', 'bank_account_no', 'bank_ifsc', 'bank_branch', 'bank_account_holder',
-        'banks', 'upi_id', 'callback_phone']);
+        'banks', 'upi_id', 'callback_phone',
+        // FB-2026-082 - the vertical's GST switch and rate
+        'gst_enabled', 'gst_pct']);
   }
 
   /* ---- vertical logo (R2, presigned) — mirrors the student photo flow (dev/77) ---- */

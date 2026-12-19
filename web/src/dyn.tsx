@@ -36,7 +36,7 @@ import {
 } from './rowactions';
 import { UserPicker } from './userpicker';
 import { useColumnVisibility, ColumnsButton } from './colprefs';
-import { StudentDocuments, StudentPhotoUpload, VerticalLogoUpload, VerticalQrUpload, VerticalBanksEditor } from './documents';
+import { StudentDocuments, StudentPhotoUpload, VerticalLogoUpload, VerticalQrUpload, VerticalBanksEditor, VerticalGstEditor } from './documents';
 import type { VertPayments } from './documents';
 import { ImpactList, ImpactReport, useDelete } from './deletemodal';
 import { APP, isModuleHidden, type KpiItem } from './specs';
@@ -2849,9 +2849,17 @@ function Verticals() {
   // dev/132 ITEM B — the banks[]/UPI editor is a controlled `extra`; it writes its latest value
   // here so the edit submit can send it. Reset whenever a different vertical is opened for edit.
   const payRef = useRef<VertPayments>({ banks: [], upi_id: '' });
+  /**
+   * FB-2026-082 (client, 18 Dec 2026) - "GST is our by default, whether we click it or not ...
+   * if we have turned off the GST, if it is off, then it should not be calculated ... the branch
+   * in which we will do GST on". The switch and the rate sit beside the GST Number, on the
+   * vertical, and are sent with the rest of the edit.
+   */
+  const gstRef = useRef<{ enabled: boolean; pct: string }>({ enabled: true, pct: '18' });
   const canEdit = can('vertical.update');
   useEffect(() => {
     if (edit) payRef.current = { banks: (edit.banks ?? []) as any[], upi_id: String(edit.upi_id ?? '') };
+    if (edit) gstRef.current = { enabled: edit.gst_enabled !== false, pct: String(edit.gst_pct ?? 18) };
   }, [edit]);
   const del = useDelete('Vertical', '/verticals', () => { list.reload(); ref.reload(); bump(); });
   const _bdIds = (list.data ?? []).map((r: any) => Number(r.id));
@@ -2955,6 +2963,9 @@ function Verticals() {
                   <VerticalLogoUpload verticalId={Number(edit.id)} initialUrl={edit.logo_url ?? null} />
                 </div>
                 {/* dev/132 ITEM B — multiple bank accounts (one required/active) + UPI id + payment QR */}
+                {/* FB-2026-082 — does this vertical charge GST on its fee invoices, and at what rate? */}
+                <VerticalGstEditor initial={{ enabled: edit.gst_enabled !== false, pct: String(edit.gst_pct ?? 18) }}
+                  onChange={(v) => { gstRef.current = v; }} />
                 <VerticalBanksEditor initial={{ banks: (edit.banks ?? []) as any[], upi_id: String(edit.upi_id ?? '') }}
                   onChange={(v) => { payRef.current = v; }} />
                 <div className="fld span2" style={{ marginTop: 4 }}>
@@ -2978,6 +2989,9 @@ function Verticals() {
                 // dev/132 ITEM B — the multi-bank editor + UPI value (payRef) is the source of truth.
                 banks: payRef.current.banks,
                 upi_id: payRef.current.upi_id || null,
+                // FB-2026-082 — the vertical's own GST switch and rate
+                gst_enabled: gstRef.current.enabled,
+                gst_pct: Number(gstRef.current.pct) || 0,
                 is_active: vals['Status'] !== 'Inactive',
               });
               return 'Vertical updated';
