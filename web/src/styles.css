@@ -1341,6 +1341,18 @@ html[data-theme="dark"] .viz-root{--viz-1:#3987e5;--viz-2:#d95926;--viz-3:#199e7
 
 /* ---- Template Management + document builder (client 12 Nov 2026) ---- */
 .tm-doc{border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:10px}
+/* FB-2026-068(b) - the ready-made receipt/document themes, as pickable cards with a tiny
+   preview of the header band and the accent rule. */
+.db-themes{display:grid;grid-template-columns:repeat(auto-fill,minmax(176px,1fr));gap:10px}
+.db-theme{display:flex;flex-direction:column;gap:6px;text-align:left;padding:9px;border:1.5px solid var(--border);border-radius:11px;background:var(--surface-2);cursor:pointer;transition:.14s}
+.db-theme:hover:not(:disabled){border-color:var(--border-strong)}
+.db-theme.on{border-color:var(--primary);background:var(--primary-soft)}
+.db-theme:disabled{opacity:.6;cursor:default}
+.db-theme-art{display:block;position:relative;height:46px;border-radius:7px;border:1px solid var(--border);overflow:hidden;flex:none}
+.db-theme-ttl{position:absolute;left:7px;top:7px;font-size:9px;font-weight:700;letter-spacing:.06em}
+.db-theme-bar{position:absolute;left:7px;right:7px;bottom:9px;height:3px;border-radius:2px}
+.db-theme-nm{font-size:12.5px;font-weight:700;display:flex;align-items:center;flex-wrap:wrap}
+.db-theme-hint{font-size:11px;color:var(--text-muted);line-height:1.35}
 .tm-doc-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:6px}
 .db-shell{max-width:min(1500px,98vw);width:98vw;height:94vh;display:flex;flex-direction:column}
 .db-body{flex:1;display:grid;grid-template-columns:230px minmax(320px,420px) 1fr;gap:0;min-height:0}

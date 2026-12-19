@@ -7,6 +7,7 @@ import { DOC_TYPES, DocType, MODULES, docTypeDef } from './builder-catalog';
 import { DocConfig, defaultDocConfig, sanitizeDocConfig } from './builder-config';
 import { institute, loadDocData, sampleDocData } from './builder-data';
 import { DocData, renderDoc } from './builder-render';
+import { DOC_THEMES } from './builder-themes';
 
 /**
  * DOCUMENT BUILDER (client 12 Nov 2026) — templates for every document except the Fee Invoice
@@ -54,6 +55,9 @@ export class DocBuilderService {
   catalog() {
     return {
       modules: MODULES,
+      // FB-2026-068(b) - the ready-made themes travel with the catalogue the builder already
+      // fetches once, so picking a look costs no extra round trip and there is ONE list of them.
+      themes: DOC_THEMES,
       types: DOC_TYPES.map((d) => ({ type: d.type, label: d.label, module: d.module, source: d.source, page: d.page,
         orientation: d.orientation, groups: d.groups, tables: d.tables, default_config: defaultDocConfig(d.type) })),
     };

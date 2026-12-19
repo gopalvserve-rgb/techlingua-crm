@@ -126,6 +126,14 @@ interface DocCfg {
     /** FB-2026-034(d) - how tall a signature prints, and the seal's size and side. */
     sig_h: number; stamp_w: number; stamp_h: number; stamp_align: 'left' | 'center' | 'right' };
   design: { font_size: number; columns: 1 | 2 | 3; borders: boolean; group_titles: boolean };
+  /** FB-2026-068(b) - the ready-made theme these colours came from, '' = Custom. */
+  theme: string;
+}
+/** FB-2026-068(b) - one ready-made look, exactly as the server sends it (builder-themes.ts). */
+interface DocTheme {
+  key: string; name: string; hint: string;
+  branding: { header_bg: string; header_text: string; accent: string };
+  design: { borders: boolean; group_titles: boolean };
 }
 interface TypeDef { type: string; label: string; module: string; source: string; page: string; orientation: string; groups: any[]; default_config: DocCfg }
 
@@ -142,7 +150,7 @@ const scopeLabel = (t: any) => [t.branch_name, t.vertical_name, t.course_name].f
 
 export function TemplateManagement() {
   const { can } = useAuth();
-  const cat = useFetch<{ modules: string[]; types: TypeDef[] }>('/doc-builder/catalog', []);
+  const cat = useFetch<{ modules: string[]; types: TypeDef[]; themes?: DocTheme[] }>('/doc-builder/catalog', []);
   const [tick, setTick] = useState(0);
   const list = useFetch<any[]>('/doc-builder/templates', [tick]);
   const legacy = useFetch<any[]>('/document-templates', [tick]);
@@ -228,7 +236,7 @@ export function TemplateManagement() {
           </div>
         </div>
       ))}
-      {open ? <DocBuilder id={open.id} type={open.type} onClose={() => { setOpen(null); reload(); }} /> : null}
+      {open ? <DocBuilder id={open.id} type={open.type} themes={cat.data?.themes ?? []} onClose={() => { setOpen(null); reload(); }} /> : null}
       {legacyEdit ? <TemplateEditModal tpl={legacyEdit} onClose={() => setLegacyEdit(null)} onSaved={reload} /> : null}
       {print ? <PrintModal type={print} onClose={() => setPrint(null)} /> : null}
     </>
@@ -378,6 +386,8 @@ function PrintModal({ type, onClose }: { type: TypeDef; onClose: () => void }) {
 
 const STEPS: Array<[string, string, string]> = [
   ['apply', 'Applies to & publishing', 'Branch, vertical, course, effective date, approval'],
+  // FB-2026-068(b) - the ready-made looks come BEFORE branding: pick one, then fine-tune it.
+  ['theme', 'Theme', 'Pick one of the ready-made looks, then change anything you like'],
   ['branding', 'Page & branding', 'Logo, institute, colours, title, page size'],
   ['fields', 'Fields', 'Show, hide, rename and reorder each group and field'],
   ['tables', 'Tables', 'Columns of the tables on this document'],
@@ -387,7 +397,7 @@ const STEPS: Array<[string, string, string]> = [
   ['history', 'Versions & audit log', 'Restore a version; who changed what'],
 ];
 
-export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; onClose: () => void }) {
+export function DocBuilder({ id, type, themes, onClose }: { id: number; type: TypeDef; themes?: DocTheme[]; onClose: () => void }) {
   const { can } = useAuth();
   const ref = useRef_();
   const cloneFrom = id < 0 ? -id : null;
@@ -452,7 +462,29 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
 
   const ro = !can('doctemplate.manage');
   const upd = (fn: (c: DocCfg) => DocCfg) => { setCfg((c) => (c ? fn(c) : c)); setDirty(true); };
-  const setB = (patch: Partial<DocCfg['branding']>) => upd((c) => ({ ...c, branding: { ...c.branding, ...patch } }));
+  /**
+   * FB-2026-068(b) - the three colours and the two design switches ARE the theme. Changing one by
+   * hand means the design is no longer one of the ready-made looks, so the picker falls back to
+   * "Custom" instead of claiming a theme the document does not actually match.
+   */
+  const THEMED_BRANDING = ['header_bg', 'header_text', 'accent'];
+  const setB = (patch: Partial<DocCfg['branding']>) => upd((c) => ({
+    ...c,
+    branding: { ...c.branding, ...patch },
+    theme: Object.keys(patch).some((k) => THEMED_BRANDING.includes(k)) ? '' : c.theme,
+  }));
+  const setD = (patch: Partial<DocCfg['design']>) => upd((c) => ({
+    ...c,
+    design: { ...c.design, ...patch },
+    theme: ('borders' in patch || 'group_titles' in patch) ? '' : c.theme,
+  }));
+  /** Apply a ready-made look: its colours, its two switches, and its name on the config. */
+  const pickTheme = (th: DocTheme) => upd((c) => ({
+    ...c,
+    branding: { ...c.branding, ...th.branding },
+    design: { ...c.design, ...th.design },
+    theme: th.key,
+  }));
   const setF = (patch: Partial<DocCfg['footer']>) => upd((c) => ({ ...c, footer: { ...c.footer, ...patch } }));
 
   const save = async (quiet = false) => {
@@ -518,6 +550,35 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
                     }} data-testid="db-reject"><Ic k="x" />Send back</button> : null}
                   </div>
                   <div className="fhint" style={{ marginTop: 6 }}>Publishing creates a new version. A printed document always uses the version that was live when it printed.</div>
+                </div>
+              </>
+            )}
+
+            {step === 'theme' && (
+              <>
+                <div className="fhint" style={{ marginBottom: 10 }}>
+                  A theme sets the header colour, the header text colour and the accent the title and the headings print in,
+                  plus the table lines and the group headings. Pick one and the preview changes at once — then change anything
+                  you like in <b>Page &amp; branding</b> and <b>Design</b>; the theme simply reads <b>Custom</b> after that.
+                </div>
+                {(themes ?? []).length === 0 ? <div className="sub">No themes available.</div> : (
+                  <div className="db-themes" data-testid="db-themes">
+                    {(themes ?? []).map((th) => (
+                      <button type="button" key={th.key} disabled={ro} data-testid={`db-theme-${th.key}`}
+                        aria-pressed={cfg.theme === th.key}
+                        className={`db-theme${cfg.theme === th.key ? ' on' : ''}`} onClick={() => pickTheme(th)}>
+                        <span className="db-theme-art" style={{ background: th.branding.header_bg, borderColor: th.branding.header_bg === '#ffffff' ? 'var(--border-strong)' : th.branding.header_bg }}>
+                          <span className="db-theme-ttl" style={{ color: th.branding.header_text }}>FEE RECEIPT</span>
+                          <span className="db-theme-bar" style={{ background: th.branding.accent }} />
+                        </span>
+                        <span className="db-theme-nm">{th.name}{cfg.theme === th.key ? <span className="bdg b-green" style={{ marginLeft: 6 }}>In use</span> : null}</span>
+                        <span className="db-theme-hint">{th.hint}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="fhint" style={{ marginTop: 10 }}>
+                  In use: <b data-testid="db-theme-current">{(themes ?? []).find((th) => th.key === cfg.theme)?.name ?? 'Custom'}</b>
                 </div>
               </>
             )}
@@ -653,8 +714,8 @@ export function DocBuilder({ id, type, onClose }: { id: number; type: TypeDef; o
                 <Row label={`Font size: ${cfg.design.font_size}`}><input type="range" min={6} max={13} step={0.5} value={cfg.design.font_size} disabled={ro} onChange={(e) => upd((c) => ({ ...c, design: { ...c.design, font_size: Number(e.target.value) } }))} /></Row>
                 <Row label="Field columns"><select className="ainp" value={cfg.design.columns} disabled={ro} onChange={(e) => upd((c) => ({ ...c, design: { ...c.design, columns: Number(e.target.value) as 1 | 2 | 3 } }))}>
                   <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option></select></Row>
-                <Toggle on={cfg.design.borders} disabled={ro} onChange={(v) => upd((c) => ({ ...c, design: { ...c.design, borders: v } }))} label="Table lines" />
-                <Toggle on={cfg.design.group_titles} disabled={ro} onChange={(v) => upd((c) => ({ ...c, design: { ...c.design, group_titles: v } }))} label="Group headings" />
+                <Toggle on={cfg.design.borders} disabled={ro} onChange={(v) => setD({ borders: v })} label="Table lines" />
+                <Toggle on={cfg.design.group_titles} disabled={ro} onChange={(v) => setD({ group_titles: v })} label="Group headings" />
                 <button className="btn sm" disabled={ro} onClick={async () => { if (await askConfirm('Reset the whole design to the default?')) { setCfg(type.default_config); setDirty(true); } }}><Ic k="refresh" />Reset to default design</button>
               </>
             )}

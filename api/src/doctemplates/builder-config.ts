@@ -1,4 +1,5 @@
 import { CatField, DocType, docTypeDef } from './builder-catalog';
+import { DOC_THEME_KEYS } from './builder-themes';
 
 /**
  * A DOCUMENT TEMPLATE'S DESIGN (client 12 Nov 2026) — pure data, one shape for every document.
@@ -33,6 +34,12 @@ export interface DocConfig {
     sig_h: number; stamp_w: number; stamp_h: number; stamp_align: 'left' | 'center' | 'right';
   };
   design: { font_size: number; columns: 1 | 2 | 3; borders: boolean; group_titles: boolean };
+  /**
+   * FB-2026-068(b) - which READY-MADE THEME this design came from (builder-themes.ts), or '' for
+   * "Custom". It is a label on the colours the config already carries, nothing more: the renderer
+   * never reads it, so an unknown or empty value changes not one pixel of the document.
+   */
+  theme: string;
 }
 
 export function defaultDocConfig(type: DocType): DocConfig {
@@ -58,6 +65,9 @@ export function defaultDocConfig(type: DocType): DocConfig {
       sig_h: 36, stamp_w: 60, stamp_h: 60, stamp_align: 'right',
     },
     design: { font_size: d.page === 'CARD' ? 7 : 9.5, columns: d.page === 'CARD' ? 1 : 2, borders: true, group_titles: d.page !== 'CARD' },
+    // FB-2026-068(b) - the stock indigo colours above ARE the 'indigo' theme, so a brand-new
+    // template opens with that one already ticked rather than on "Custom".
+    theme: 'indigo',
   };
 }
 
@@ -153,6 +163,8 @@ export function sanitizeDocConfig(type: DocType, raw: unknown): DocConfig {
       font_size: num(g.font_size, 6, 13, d.design.font_size), columns: oneOf(Number(g.columns), [1, 2, 3] as const, d.design.columns),
       borders: bool(g.borders, true), group_titles: bool(g.group_titles, d.design.group_titles),
     },
+    // FB-2026-068(b) - only a theme that exists may be stored; anything else is "Custom" ('').
+    theme: typeof r.theme === 'string' && DOC_THEME_KEYS.includes(r.theme) ? r.theme : '',
   };
 }
 
