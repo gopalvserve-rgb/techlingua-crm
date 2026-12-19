@@ -123,6 +123,15 @@ export interface InvoiceTemplateConfig {
     header_bg: string; header_text: string; accent: string; title_align: 'left' | 'right' | 'center';
     /** FB-2026-079: where the institute block (logo, name, address) sits across the header. */
     institute_align: 'left' | 'right' | 'center';
+    /**
+     * FB-2026-081 (client, 18 Dec 2026): "the size of the logo - you have given the option to
+     * increase or decrease [on the fee receipt], you have to put that option, because the size of
+     * the logo is very small". The invoice logo was fitted into a hard-coded 110 x 52 box. It now
+     * has a box of its own, in points, like the receipt's (doctemplates logo_w / logo_h). The
+     * image is FITTED inside it, never stretched, and the defaults ARE the old numbers, so an
+     * existing template prints exactly as it printed before.
+     */
+    logo_w: number; logo_h: number;
   };
   sections: Array<{ key: SectionKey; visible: boolean; title: string }>;
   invoice_fields: FieldDef[];
@@ -152,7 +161,7 @@ export function defaultConfig(layout: InvoiceTemplateConfig['layout'] = 'profess
       institute_name: '', tagline: '', title: 'TAX INVOICE', show_logo: true, logo: '',
       branch_name: true, address: '', phone: '', email: '', website: '', gstin: '',
       header_bg: minimal ? '#ffffff' : '#4f46e5', header_text: minimal ? '#111827' : '#ffffff', accent: '#4f46e5',
-      title_align: 'right', institute_align: 'left',
+      title_align: 'right', institute_align: 'left', logo_w: 110, logo_h: 52,
     },
     sections: SECTION_CATALOG.map((s) => ({
       key: s.key, title: s.key === 'fee_table' ? 'Fee Details' : s.key === 'payment' ? 'Payment Details'
@@ -241,6 +250,8 @@ export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
       header_bg: color(b.header_bg, d.branding.header_bg), header_text: color(b.header_text, d.branding.header_text),
       accent: color(b.accent, d.branding.accent), title_align: oneOf(b.title_align, ['left', 'right', 'center'] as const, 'right'),
       institute_align: oneOf(b.institute_align, ['left', 'right', 'center'] as const, 'left'),
+      // FB-2026-081 - clamped to something that still fits in a header band
+      logo_w: num(b.logo_w, 30, 320, d.branding.logo_w), logo_h: num(b.logo_h, 18, 140, d.branding.logo_h),
     },
     sections,
     invoice_fields: ordered(r.invoice_fields, INVOICE_FIELDS),

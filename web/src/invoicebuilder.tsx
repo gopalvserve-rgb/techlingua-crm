@@ -21,7 +21,9 @@ export interface TplConfig {
   page: { size: 'A4' | 'Letter'; orientation: 'portrait' | 'landscape'; margin: number };
   branding: { institute_name: string; tagline: string; title: string; show_logo: boolean; logo: string; branch_name: boolean;
     address: string; phone: string; email: string; website: string; gstin: string; header_bg: string; header_text: string; accent: string;
-    title_align: 'left' | 'right' | 'center'; institute_align: 'left' | 'right' | 'center' };
+    title_align: 'left' | 'right' | 'center'; institute_align: 'left' | 'right' | 'center';
+    /** FB-2026-081 - the logo's own box in PDF points; the image is fitted inside it. */
+    logo_w: number; logo_h: number };
   sections: Array<{ key: string; visible: boolean; title: string }>;
   invoice_fields: Field[]; student_fields: Field[]; payment_fields: Field[];
   columns: Field[]; extra_rows: Array<{ description: string; amount: string }>; summary: Field[];
@@ -364,6 +366,20 @@ export function InvoiceTemplateBuilder() {
           </div>
           <Toggle label="Show logo" on={cfg.branding.show_logo} disabled={ro} onChange={(v) => setB({ show_logo: v })} />
           <ImageIn label="Logo" value={cfg.branding.logo} disabled={ro} onChange={(v) => setB({ logo: v })} testid="ib-logo" />
+          {/* FB-2026-081 (client, 18 Dec): "the size of the logo - you have given the option to
+              increase or decrease [on the fee receipt], you have to put that option, because the
+              size of the logo is very small". The logo is fitted inside this box, never stretched,
+              so widening it alone cannot distort it. 110 x 52 is what every invoice used before. */}
+          {cfg.branding.show_logo ? (
+            <div className="form-grid">
+              <Row label={`Logo width: ${Math.round(cfg.branding.logo_w)} pt`} hint="The logo is fitted inside this box — it is never stretched">
+                <input type="range" min={30} max={320} step={5} value={cfg.branding.logo_w} disabled={ro}
+                  data-testid="ib-logo-w" onChange={(e) => setB({ logo_w: Number(e.target.value) })} /></Row>
+              <Row label={`Logo height: ${Math.round(cfg.branding.logo_h)} pt`}>
+                <input type="range" min={18} max={140} step={2} value={cfg.branding.logo_h} disabled={ro}
+                  data-testid="ib-logo-h" onChange={(e) => setB({ logo_h: Number(e.target.value) })} /></Row>
+            </div>
+          ) : null}
           <Toggle label="Show the invoice's branch name" on={cfg.branding.branch_name} disabled={ro} onChange={(v) => setB({ branch_name: v })} />
           <div className="sub" style={{ margin: '6px 0' }}>Address, contact and GSTIN default to the invoice's branch / vertical. Fill these only to override them.</div>
           <Row label="Address"><textarea className="ainp" rows={2} value={cfg.branding.address} disabled={ro} onChange={(e) => setB({ address: e.target.value })} /></Row>

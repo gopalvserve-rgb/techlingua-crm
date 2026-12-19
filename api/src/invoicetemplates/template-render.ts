@@ -26,6 +26,20 @@ function jpegOf(dataUrl: string): Buffer | null {
   return PdfPage.measure(b) ? b : null;
 }
 /** draw a JPEG or PNG data URL fitted into (maxW × maxH); returns the drawn size */
+/**
+ * The size an image WILL be once it is fitted in a box - the same arithmetic drawImg uses, with
+ * nothing drawn. FB-2026-081: the header band has to know how tall its contents are before it is
+ * painted, and it is painted first.
+ */
+function measureImg(dataUrl: string, maxW: number, maxH: number): { w: number; h: number } {
+  const buf = jpegOf(dataUrl);
+  if (!buf) return { w: 0, h: 0 };
+  const info = PdfPage.measure(buf);
+  if (!info) return { w: 0, h: 0 };
+  const s = Math.min(maxW / info.width, maxH / info.height);
+  return { w: info.width * s, h: info.height * s };
+}
+
 function drawImg(p: PdfPage, dataUrl: string, x: number, y: number, maxW: number, maxH: number, align: 'left' | 'center' | 'right' | boolean = 'left'): { w: number; h: number } {
   const buf = jpegOf(dataUrl);
   if (!buf) return { w: 0, h: 0 };
@@ -102,9 +116,6 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       const b = cfg.branding;
       const band = b.header_bg.toLowerCase() !== '#ffffff';
       const top = band ? 0 : M;
-      const bandH = 96;
-      if (band) p.rect(0, 0, PW, bandH + (M > 30 ? 6 : 0), hex(b.header_bg));
-      else p.rect(0, 0, PW, 4, hex(accent));
       const tc = band ? hex(b.header_text) : INK;
       const sub = band ? mix(b.header_text, 0.25) : MUTED;
       const hy = top + (band ? 20 : 4);
@@ -137,26 +148,68 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       ) + 12;
       const reserve = tAlign === 'right' ? Math.min(W * 0.42, Math.max(90, titleW)) : 0;
       const colX = M; const colW = W - reserve;
+
+      /**
+       * FB-2026-081 (client, 18 Dec 2026, the morning after FB-079 shipped the alignment):
+       * "the institute name - if we do the institute details in the RIGHT, then see how it works,
+       *  it should not be in the right ... we are doing it in the CENTRE, then see how it is
+       *  running down. then you have to fix it."
+       *
+       * His frames show both faults, and both are here:
+       *  1. RIGHT put the LOGO at the left-hand end of the institute column (drawImg was given
+       *     the column's own x with a 110pt box) while the text was right-aligned in a box that
+       *     still STARTED at that same x - so the address and the GSTIN ran straight underneath
+       *     the logo. On "right" the logo now sits at the RIGHT-hand END of the column and the
+       *     text block ends before it, which is the mirror image of "left".
+       *  2. CENTRE stacked the logo, the name and up to four contact lines inside a header band
+       *     fixed at 96pt, so the block "ran down" out of the band onto the white page. The band
+       *     is measured now: it is at least the 96pt it always was, and taller when the block
+       *     genuinely needs it.
+       * Everything is worked out BEFORE a single thing is drawn, because the band has to be
+       * painted first and it has to already know how tall it is.
+       */
+      const name = b.institute_name || data.seller.name || data.org_name;
+      const gstLine = b.gstin || data.seller.gstin;
+      const infoLines = [
+        b.tagline,
+        b.branch_name && data.seller.branch ? `${data.seller.branch} branch` : '',
+        b.address || data.seller.address,
+        [b.phone || data.seller.phone, b.email || data.seller.email, b.website].filter(Boolean).join('  ·  '),
+        gstLine ? `GSTIN: ${gstLine}` : '',
+      ].filter((l) => l && l.trim());
+
+      // the logo's own box - FB-2026-081, his size, not a hard-coded one
+      const logo = b.show_logo && b.logo
+        ? measureImg(b.logo, Math.min(b.logo_w, colW), b.logo_h)
+        : { w: 0, h: 0 };
+
+      const textH = 27 + infoLines.length * (fs + 1.5);
+      const blockH = iAlign === 'center' && logo.h
+        ? logo.h + 6 + textH
+        : Math.max(logo.h, textH);
+      const bandH = Math.max(96, hy + blockH + 10);
+      if (band) p.rect(0, 0, PW, bandH + (M > 30 ? 6 : 0), hex(b.header_bg));
+      else p.rect(0, 0, PW, 4, hex(accent));
+
       let x = colX; let tw = colW; let ty = hy;
-      if (b.show_logo && b.logo) {
+      if (logo.w) {
         if (iAlign === 'center') {
-          const dim = drawImg(p, b.logo, colX, hy, colW, 40, 'center');
-          if (dim.h) ty = hy + dim.h + 4;
+          drawImg(p, b.logo, colX, hy, colW, b.logo_h, 'center');
+          ty = hy + logo.h + 6;
+        } else if (iAlign === 'right') {
+          // the logo goes to the far end of the column; the text stops short of it
+          tw = Math.max(60, colW - logo.w - 12);
+          drawImg(p, b.logo, colX + tw + 12, hy, logo.w, b.logo_h, 'left');
         } else {
-          const dim = drawImg(p, b.logo, colX, hy, 110, 52, iAlign === 'right' ? 'right' : 'left');
-          if (dim.w) { tw = Math.max(60, colW - dim.w - 12); if (iAlign !== 'right') x = colX + dim.w + 12; }
+          tw = Math.max(60, colW - logo.w - 12);
+          x = colX + logo.w + 12;
+          drawImg(p, b.logo, colX, hy, logo.w, b.logo_h, 'left');
         }
       }
-      const name = b.institute_name || data.seller.name || data.org_name;
       p.text(PdfPage.clip(name, tw, 16, 'Helvetica-Bold'), x, ty + 14, { size: 16, font: 'Helvetica-Bold', color: tc, align: iAlign, width: tw });
       let ly = ty + 27;
-      const line = (s: string) => { if (s && s.trim()) { p.text(PdfPage.clip(s, tw, fs - 1), x, ly, { size: fs - 1, color: sub, align: iAlign, width: tw }); ly += fs + 1.5; } };
-      line(b.tagline);
-      if (b.branch_name && data.seller.branch) line(`${data.seller.branch} branch`);
-      line(b.address || data.seller.address);
-      line([b.phone || data.seller.phone, b.email || data.seller.email, b.website].filter(Boolean).join('  ·  '));
-      const gst = b.gstin || data.seller.gstin; if (gst) line(`GSTIN: ${gst}`);
-      // title block — in the reserved right-hand strip, or on its own row under the header
+      for (const l of infoLines) { p.text(PdfPage.clip(l, tw, fs - 1), x, ly, { size: fs - 1, color: sub, align: iAlign, width: tw }); ly += fs + 1.5; }
+      // title block - in the reserved right-hand strip, or on its own row under the header
       if (tAlign === 'right') {
         const tx = M + colW; const titleY = hy + 14;
         p.text(b.title, tx, titleY, { size: 17, font: 'Helvetica-Bold', color: band ? tc : hex(accent), align: 'right', width: reserve });
@@ -189,6 +242,15 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
     fee_table: () => {
       sectionTitle(cfg.sections.find((s) => s.key === 'fee_table')?.title ?? '');
       const hide = new Set<string>(data.supply === 'inter' ? ['cgst', 'sgst'] : ['igst']);
+      /**
+       * FB-2026-082 — on an invoice that carries no tax at all (the vertical does not charge GST,
+       * migration 150) the GST % and the CGST / SGST / IGST columns are four columns of "0.00"
+       * and a dash. They are dropped, and the width they took goes back to the description and
+       * the amount, which is what the page is actually for.
+       */
+      if (!data.items.some((it) => Number(it.cgst_minor ?? 0) + Number(it.sgst_minor ?? 0) + Number(it.igst_minor ?? 0) > 0)) {
+        for (const k of ['tax_rate', 'cgst', 'sgst', 'igst']) hide.add(k);
+      }
       const CAT: Record<string, { width: number; align: 'left' | 'right' | 'center' }> = {
         sno: { width: 6.5, align: 'center' }, description: { width: 26, align: 'left' }, course: { width: 16, align: 'left' }, fee_type: { width: 10, align: 'left' },
         hsn_sac: { width: 9, align: 'left' }, qty: { width: 5, align: 'right' }, course_fee: { width: 11, align: 'right' }, discount: { width: 10, align: 'right' },
@@ -237,8 +299,15 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
     },
     summary: () => {
       const hide = new Set<string>(data.supply === 'inter' ? ['cgst', 'sgst'] : ['igst']);
+      /**
+       * FB-2026-082 — a tax line worth nothing is not printed. On a vertical that does not charge
+       * GST (migration 150) every tax figure is zero, and an invoice reading "CGST 0.00 /
+       * SGST 0.00 / IGST 0.00" above a grand total that equals the subtotal is just noise.
+       * Same rule the discount and the round-off have always had.
+       */
+      const dropWhenZero = ['discount', 'round_off', 'coupon_discount', 'cgst', 'sgst', 'igst'];
       const rows = cfg.summary.filter((s) => s.visible && !hide.has(s.key)).map((s) => ({ ...s, v: data.sums[s.key] }))
-        .filter((s) => s.v != null && !(['discount', 'round_off', 'coupon_discount'].includes(s.key) && !Number(s.v)));
+        .filter((s) => s.v != null && !(dropWhenZero.includes(s.key) && !Number(s.v)));
       if (!rows.length) return;
       const bw = Math.min(260, W * 0.5); const bx = PW - M - bw;
       for (const s of rows) {
