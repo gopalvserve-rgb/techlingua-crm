@@ -481,6 +481,16 @@ a{color:inherit;text-decoration:none}
 
 /* ===== add-record modal ===== */
 .add-scrim{position:fixed;inset:0;background:rgba(5,8,18,.62);z-index:200;display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:38px 16px;animation:mfade .18s forwards}
+/* FB-2026-048 / 063 / 080 (client, 7 + 10 + 19 Dec 2026, "fix this UI", chased four times) —
+   every window opened from a row's action buttons came out sideways: the text ran on in ONE
+   line past the edge of the window and the window scrolled left/right instead of wrapping
+   (Fee setup, Collect Installment / View schedule, Delete enrolment, the student window itself).
+   A dialog is position:fixed but it is still a DOM CHILD of the <td> it was opened from, and
+   .rowacts / .rowact set white-space:nowrap to keep the buttons on one line — white-space is
+   INHERITED, so every paragraph inside the dialog inherited nowrap. Measured on the Fee setup
+   window: 1284px of content in a 609px body, 675px of it unreachable. The row keeps its nowrap;
+   a dialog starts text layout again from scratch. */
+.add-scrim,.modal-scrim{white-space:normal;text-align:left}
 .add-modal{width:660px;max-width:96vw;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);box-shadow:var(--shadow);transform:translateY(14px);animation:mslide2 .24s cubic-bezier(.4,0,.2,1) forwards;overflow:hidden}
 @keyframes mslide2{to{transform:none}}
 .add-modal .ah{display:flex;align-items:center;justify-content:space-between;padding:15px 18px;border-bottom:1px solid var(--border)}
