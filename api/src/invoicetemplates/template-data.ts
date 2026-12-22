@@ -35,6 +35,10 @@ const fy = (v: unknown): string => {
   const y = ist.getUTCFullYear(); const start = ist.getUTCMonth() >= 3 ? y : y - 1;
   return `${start}-${String((start + 1) % 100).padStart(2, '0')}`;
 };
+/** The taxable value of every line of one fee type — null (so the row is skipped) when there is none. */
+const sumByFeeType = (items: InvoiceTplItem[], feeType: string): number | null =>
+  items.filter((i) => i.fee_type === feeType).reduce((s, i) => s + i.taxable_minor, 0) || null;
+
 const MODES: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', bank: 'Bank transfer', neft: 'NEFT', online: 'Online', razorpay: 'Online' };
 
 /** Build the data from a loaded invoice (InvoiceService.get) + its enrolment context. */
@@ -109,8 +113,12 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
     },
     vars, items,
     sums: {
-      subtotal, registration_fee: null, admission_fee: null, course_fee: items.filter((i) => i.fee_type === 'Course fee').reduce((s, i) => s + i.taxable_minor, 0) || null,
-      additional_charges: null, discount: Number(gi.discount_minor ?? 0), coupon_discount: null, taxable: Number(gi.taxable_minor ?? 0),
+      subtotal, registration_fee: null, admission_fee: null,
+      // FB-2026-084(c) — the exam fee is a line of its own on the invoice, so it is a line of its
+      // own in the summary. Both are the TAXABLE value, so Course Fee + Exam Fee = Taxable Amount.
+      course_fee: sumByFeeType(items, 'Course fee'), exam_fee: sumByFeeType(items, 'Exam fee'),
+      additional_charges: items.filter((i) => !['Course fee', 'Exam fee'].includes(i.fee_type)).reduce((s, i) => s + i.taxable_minor, 0) || null,
+      discount: Number(gi.discount_minor ?? 0), coupon_discount: null, taxable: Number(gi.taxable_minor ?? 0),
       cgst: Number(gi.cgst_minor ?? 0), sgst: Number(gi.sgst_minor ?? 0), igst: Number(gi.igst_minor ?? 0), round_off: Number(gi.round_off_minor ?? 0),
       grand_total: total, amount_paid: e ? paid : null, previous_balance: null, outstanding: e ? outstanding : null,
       down_payment: e?.down_payment_minor != null && Number(e.down_payment_minor) > 0 ? Number(e.down_payment_minor) : null,
@@ -146,7 +154,7 @@ export function sampleTplData(supply: 'intra' | 'inter' = 'intra'): InvoiceTplDa
     seller: { name: 'British College of Language', gstin: '07ABCDE1234F1Z5', address: 'C-4, Vikaspuri, New Delhi 110018', phone: '+91 11 4000 0000',
       email: 'vikaspuri@bcl.example', branch: 'Vikaspuri', vertical: 'British College of Language', pan: 'ABCDE1234F', state: 'Delhi (07)' },
     vars, items,
-    sums: { subtotal: 2250000, registration_fee: null, admission_fee: null, course_fee: 1525424, additional_charges: null, discount: 200000, coupon_discount: null,
+    sums: { subtotal: 2250000, registration_fee: null, admission_fee: null, course_fee: 1525424, exam_fee: 211864, additional_charges: null, discount: 200000, coupon_discount: null,
       taxable: 1737288, cgst: supply === 'intra' ? 156356 : 0, sgst: supply === 'intra' ? 156356 : 0, igst: supply === 'inter' ? 312712 : 0, round_off: 0,
       grand_total: 2050000, amount_paid: 1000000, previous_balance: null, outstanding: 1050000, down_payment: 500000 },
     amount_in_words: 'Indian Rupees Twenty Thousand Five Hundred Only',

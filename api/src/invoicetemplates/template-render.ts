@@ -51,6 +51,31 @@ function drawImg(p: PdfPage, dataUrl: string, x: number, y: number, maxW: number
   return { w, h };
 }
 
+/**
+ * FB-2026-084(a) (Md Alam, 20 Dec 2026, Administration › Fee Invoice Builder): "when this fee type
+ * column has an exam fee in the table, then the exam fee should not come here again. The
+ * DESCRIPTION should come here … the course fee has come here … the course fee has come here too.
+ * The column has increased, so it has come out. It is coming in PRINT."
+ *
+ * Every invoice raised from an enrolment describes its lines as "<course> - course fee" and
+ * "<course> - exam fee" (invoice.service.ts). With his Fee Type column switched on, the same two
+ * words then print twice on the same row. The STORED description is not touched — nothing is
+ * rewritten in the database — but when the Fee Type column is on the renderer stops repeating it:
+ * the trailing fee type comes off the description, and if that leaves nothing but the course name
+ * the course LEVEL is named instead, which is the description the sample invoice always showed.
+ */
+export function itemDescription(description: string, feeType: string, course: string, level: string): string {
+  const d = String(description ?? '').trim();
+  const t = String(feeType ?? '').trim();
+  if (!d || !t) return d;
+  const esc = t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cut = d.replace(new RegExp(`[\\s\\u2013\\u2014:,(-]*${esc}\\)?$`, 'i'), '').replace(/[\s–—:,-]+$/, '').trim();
+  if (!cut) return d;
+  const c = String(course ?? '').trim();
+  const l = String(level ?? '').trim();
+  return l && c && cut.toLowerCase() === c.toLowerCase() ? `${cut} - Level ${l}` : cut;
+}
+
 export function pageSize(cfg: InvoiceTemplateConfig): { w: number; h: number } {
   const [w, h] = cfg.page.size === 'Letter' ? [612, 792] : [PdfPage.WIDTH, PdfPage.HEIGHT];
   return cfg.page.orientation === 'landscape' ? { w: h, h: w } : { w, h };
@@ -69,6 +94,21 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
   let y = M;
   const vars = { ...data.vars };
   const fill = (s: string) => fillVars(s, vars);
+
+  /**
+   * FB-2026-084(e) — "the invoice number is below this, look at this, it is not working … the
+   * invoice date is below this … if it is off, no one is going from both of them."
+   *
+   * The header printed the invoice number and the invoice date come what may, so their switches in
+   * 03 Invoice Fields did nothing, and both ALSO printed a second time in the Invoice information
+   * grid underneath. Now the header obeys the switch, and whatever the header prints the grid does
+   * not repeat. (Due Date was never in the header and already followed its switch.)
+   */
+  const fieldOn = (k: string) => cfg.invoice_fields.find((f) => f.key === k)?.visible !== false;
+  const headerOn = cfg.sections.find((s) => s.key === 'header')?.visible !== false;
+  const inHeader = new Set<string>(
+    headerOn ? (['invoice_number', 'invoice_date'] as const).filter((k) => fieldOn(k) && (vars[k] ?? '').trim()) : [],
+  );
 
   const newPage = () => {
     p = new PdfPage(PW, PH); pages.push(p);
@@ -141,13 +181,24 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       // ...and the strip it takes is only as wide as the title block really needs (title, invoice
       // number, date), not a flat 42% of the page. On his own template that is the difference
       // between "British College of Langu..." and the whole name.
+      const showNo = inHeader.has('invoice_number');
+      const showDate = inHeader.has('invoice_date');
       const titleW = Math.max(
         textWidth(b.title, 17, 'Helvetica-Bold'),
-        textWidth(vars.invoice_number ?? '', 10.5, 'Helvetica-Bold'),
-        textWidth(vars.invoice_date ?? '', fs - 1),
+        showNo ? textWidth(vars.invoice_number ?? '', 10.5, 'Helvetica-Bold') : 0,
+        showDate ? textWidth(vars.invoice_date ?? '', fs - 1) : 0,
       ) + 12;
       const reserve = tAlign === 'right' ? Math.min(W * 0.42, Math.max(90, titleW)) : 0;
-      const colX = M; const colW = W - reserve;
+      /**
+       * FB-2026-084(d) — "now let's do this in the CENTRE … it's going right". A defect on what
+       * shipped on 18 Dec: CENTRE centred the institute block in whatever was LEFT of the page
+       * after the right-hand title strip, which put it ~60pt off the middle of the paper. Centre
+       * now means centred ON THE PAGE: the same strip the title takes on the right is kept clear
+       * on the left, so the block is genuinely in the middle and still cannot run under the title.
+       */
+      const pad = iAlign === 'center' ? reserve : 0;
+      let colX = M + pad; let colW = W - reserve - pad;
+      if (colW < 180) { const s = (180 - colW) / 2; colX = Math.max(M, colX - s); colW += 2 * s; }
 
       /**
        * FB-2026-081 (client, 18 Dec 2026, the morning after FB-079 shipped the alignment):
@@ -211,23 +262,24 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       for (const l of infoLines) { p.text(PdfPage.clip(l, tw, fs - 1), x, ly, { size: fs - 1, color: sub, align: iAlign, width: tw }); ly += fs + 1.5; }
       // title block - in the reserved right-hand strip, or on its own row under the header
       if (tAlign === 'right') {
-        const tx = M + colW; const titleY = hy + 14;
+        const tx = PW - M - reserve; const titleY = hy + 14;
         p.text(b.title, tx, titleY, { size: 17, font: 'Helvetica-Bold', color: band ? tc : hex(accent), align: 'right', width: reserve });
-        p.text(vars.invoice_number, tx, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: tc, align: 'right', width: reserve });
-        if (vars.invoice_date) p.text(vars.invoice_date, tx, titleY + 29, { size: fs - 1, color: sub, align: 'right', width: reserve });
+        if (showNo) p.text(vars.invoice_number, tx, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: tc, align: 'right', width: reserve });
+        if (showDate) p.text(vars.invoice_date, tx, titleY + 29, { size: fs - 1, color: sub, align: 'right', width: reserve });
         y = Math.max(band ? bandH + 14 : ly + 10, y);
       } else {
         const titleY = Math.max(band ? bandH + 14 : ly + 10, y) + 13;
         p.text(b.title, M, titleY, { size: 17, font: 'Helvetica-Bold', color: hex(accent), align: tAlign, width: W });
-        p.text(vars.invoice_number, M, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: INK, align: tAlign, width: W });
-        if (vars.invoice_date) p.text(vars.invoice_date, M, titleY + 29, { size: fs - 1, color: MUTED, align: tAlign, width: W });
+        if (showNo) p.text(vars.invoice_number, M, titleY + 16, { size: 10.5, font: 'Helvetica-Bold', color: INK, align: tAlign, width: W });
+        if (showDate) p.text(vars.invoice_date, M, titleY + 29, { size: fs - 1, color: MUTED, align: tAlign, width: W });
         y = titleY + 40;
       }
       if (!band) { p.line(M, y - 4, PW - M, y - 4, { color: RULE }); y += 6; }
     },
     invoice_info: () => {
       const t = cfg.sections.find((s) => s.key === 'invoice_info')?.title; if (t) sectionTitle(t);
-      grid(cfg.invoice_fields.filter((f) => f.visible && !(f.key === 'invoice_number' && cfg.sections.find((s) => s.key === 'header')?.visible))
+      // FB-2026-084(e) — whatever the header already printed is not printed here a second time.
+      grid(cfg.invoice_fields.filter((f) => f.visible && !inHeader.has(f.key))
         .map((f) => [f.label, vars[f.key] ?? '']), cfg.page.orientation === 'landscape' ? 6 : 4);
       y += gap - 4;
     },
@@ -263,17 +315,29 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       let cx = M;
       const geo = cols.map((c) => { const w = (CAT[c.key].width / totalW) * W; const g = { ...c, x: cx, w, align: CAT[c.key].align }; cx += w; return g; });
       const rowH = fs + (cfg.design.spacing === 'compact' ? 8 : 11);
+      /**
+       * FB-2026-084(b) — "the column has increased, so it has come out. It is coming in PRINT."
+       * MEASURED, on his own eight columns and again with all fourteen switched on: no text on
+       * this table crosses the page margin, in the preview or in the printed PDF — every cell is
+       * clipped to its own column. What his frames show at 00:31 is (a): the Fee Type column he
+       * had just added repeating what the Fee Description already said. The gutter stays at 3pt
+       * on purpose — widening it to 5 starts truncating descriptions that fit today.
+       */
+      const PADX = 3;
       const head = () => {
         ensure(rowH * 2);
         p.rect(M, y, W, rowH, mix(accent, 0.86));
-        for (const g of geo) p.text(PdfPage.clip(g.label, g.w - 6, fs - 1, 'Helvetica-Bold'), g.x + 3, y + rowH / 2 + (fs - 1) / 2.8, { size: fs - 1, font: 'Helvetica-Bold', color: INK, align: g.align, width: g.w - 6 });
+        for (const g of geo) p.text(PdfPage.clip(g.label, g.w - PADX * 2, fs - 1, 'Helvetica-Bold'), g.x + PADX, y + rowH / 2 + (fs - 1) / 2.8, { size: fs - 1, font: 'Helvetica-Bold', color: INK, align: g.align, width: g.w - PADX * 2 });
         y += rowH;
       };
       head();
+      // FB-2026-084(a) — with a Fee Type column on the row, the description stops repeating it
+      const feeTypeShown = cols.some((c) => c.key === 'fee_type');
       const cell = (it: any, k: string): string => {
         switch (k) {
           case 'sno': return String(it.sno ?? '');
-          case 'description': return it.description; case 'course': return it.course; case 'fee_type': return it.fee_type;
+          case 'description': return feeTypeShown ? itemDescription(it.description, it.fee_type, it.course, vars.level_name ?? '') : it.description;
+          case 'course': return it.course; case 'fee_type': return it.fee_type;
           case 'hsn_sac': return it.hsn_sac || '-'; case 'qty': return String(it.qty ?? '');
           case 'course_fee': return it.rate_minor != null ? money(it.rate_minor) : ''; case 'discount': return it.discount_minor ? money(it.discount_minor) : '-';
           case 'taxable': return it.taxable_minor != null ? money(it.taxable_minor) : ''; case 'tax_rate': return it.gst_pct != null ? `${Number(it.gst_pct)}%` : '';
@@ -290,7 +354,7 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       rows.forEach((it, i) => {
         if (y + rowH > PH - M - FOOT) { newPage(); head(); }
         if (cfg.design.striped && i % 2 === 1) p.rect(M, y, W, rowH, rgb('#f7f7fb'));
-        for (const g of geo) p.text(PdfPage.clip(cell(it, g.key), g.w - 6, fs), g.x + 3, y + rowH / 2 + fs / 2.8, { size: fs, color: INK, align: g.align, width: g.w - 6 });
+        for (const g of geo) p.text(PdfPage.clip(cell(it, g.key), g.w - PADX * 2, fs), g.x + PADX, y + rowH / 2 + fs / 2.8, { size: fs, color: INK, align: g.align, width: g.w - PADX * 2 });
         y += rowH;
         if (cfg.design.borders) p.line(M, y, PW - M, y, { color: RULE, width: 0.4 });
       });

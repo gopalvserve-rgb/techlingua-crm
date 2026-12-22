@@ -90,7 +90,7 @@ export const COLUMN_CATALOG: Array<FieldDef & { key: ColKey; width: number; alig
 ];
 
 /** E. Calculation summary — every value from the fee engine. */
-export type SumKey = 'subtotal' | 'registration_fee' | 'admission_fee' | 'course_fee' | 'additional_charges'
+export type SumKey = 'subtotal' | 'registration_fee' | 'admission_fee' | 'course_fee' | 'exam_fee' | 'additional_charges'
   | 'discount' | 'coupon_discount' | 'taxable' | 'cgst' | 'sgst' | 'igst' | 'round_off' | 'grand_total'
   | 'amount_paid' | 'previous_balance' | 'outstanding' | 'down_payment';
 export const SUMMARY_CATALOG: Array<FieldDef & { key: SumKey }> = [
@@ -98,6 +98,18 @@ export const SUMMARY_CATALOG: Array<FieldDef & { key: SumKey }> = [
   { key: 'registration_fee', label: 'Registration Fee', visible: false },
   { key: 'admission_fee', label: 'Admission Fee', visible: false },
   { key: 'course_fee', label: 'Course Fee', visible: false },
+  /**
+   * FB-2026-084(c) (Md Alam, 20 Dec 2026, Administration › Fee Invoice Builder): "this is the
+   * calculation summary … the course fee has come here … the exam fee is not coming, the exam fee
+   * is not working, the exam fee has already been put in … the exam fee SHOULD come."
+   *
+   * The exam fee is a line of its own on every invoice raised from an enrolment that carries one
+   * (invoice.service.ts), but the summary had no row for it — he had renamed "Additional Charges"
+   * to "Exam Fee" and switched it on, and that key is one the renderer never had a value for, so
+   * his row was silently skipped. It is a row in its own right now, ON by default (and, like every
+   * other summary row, not printed at all on an invoice that has no exam fee).
+   */
+  { key: 'exam_fee', label: 'Exam Fee', visible: true },
   { key: 'additional_charges', label: 'Additional Charges', visible: false },
   { key: 'discount', label: 'Discount', visible: true },
   { key: 'coupon_discount', label: 'Coupon Discount', visible: false },
@@ -223,6 +235,24 @@ function ordered<T extends FieldDef>(saved: unknown, catalog: T[]): T[] {
   return out;
 }
 
+/**
+ * FB-2026-084(c) — every fee-invoice template on the system was saved before "Exam Fee" existed,
+ * so `ordered` appends it, and it would print at the very bottom of a summary the Super Admin has
+ * already arranged (below Down Payment). A row the catalogue has just gained goes where the
+ * catalogue puts it: directly under Course Fee. Once the template is saved again its own order is
+ * what counts, and this does nothing.
+ */
+function seatNewSummaryRow(summary: Array<FieldDef & { key: SumKey }>, saved: unknown): Array<FieldDef & { key: SumKey }> {
+  const wasSaved = (Array.isArray(saved) ? saved : []).some((s: any) => s?.key === 'exam_fee');
+  const from = summary.findIndex((s) => s.key === 'exam_fee');
+  const after = summary.findIndex((s) => s.key === 'course_fee');
+  if (wasSaved || from < 0 || after < 0 || from === after + 1) return summary;
+  const row = summary[from];
+  const rest = summary.filter((_, i) => i !== from);
+  const at = rest.findIndex((s) => s.key === 'course_fee') + 1;
+  return [...rest.slice(0, at), row, ...rest.slice(at)];
+}
+
 export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
   const r: any = raw && typeof raw === 'object' ? raw : {};
   const layout = oneOf(r.layout, ['professional', 'minimal', 'detailed'] as const, 'professional');
@@ -261,7 +291,7 @@ export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
     extra_rows: (Array.isArray(r.extra_rows) ? r.extra_rows : []).slice(0, 10)
       .map((x: any) => ({ description: str(x?.description, 120), amount: str(x?.amount, 20).replace(/[^0-9.]/g, '') }))
       .filter((x: { description: string }) => x.description.trim()),
-    summary: ordered(r.summary, SUMMARY_CATALOG.map(({ key, label, visible }) => ({ key, label, visible }))) as InvoiceTemplateConfig['summary'],
+    summary: seatNewSummaryRow(ordered(r.summary, SUMMARY_CATALOG.map(({ key, label, visible }) => ({ key, label, visible }))) as InvoiceTemplateConfig['summary'], r.summary),
     custom_fields: (Array.isArray(r.custom_fields) ? r.custom_fields : []).slice(0, 20)
       .map((x: any) => ({ label: str(x?.label, 60), value: str(x?.value, 300), visible: bool(x?.visible, true) }))
       .filter((x: { label: string }) => x.label.trim()),
