@@ -237,3 +237,106 @@ export function navList(key: string, search?: string): string[] {
   const raw = p.get(key);
   return raw ? raw.split(',').map((x) => x.trim()).filter(Boolean) : [];
 }
+
+/* ==================================================================== */
+/*  A DUE-DATE WINDOW — FB-2026-060                                      */
+/* ==================================================================== */
+
+/**
+ * FB-2026-060 (Md Alam, 9 Dec 2026, Finance & Collections > Finance Dashboard, 388 s). He opens
+ * "Total Fee to be Collected" and "Overdue Fee", lands on Fee Management, and asks the same
+ * question for six minutes: "Total fee to be collected. Total fees to come tomorrow, next month,
+ * next month. Overdue fees to come tomorrow ... HOW WILL WE FILTER THAT FEE? How will we filter
+ * that STUDENT?"
+ *
+ * Fee Management could be narrowed by student (the search box), branch, vertical, course,
+ * trainer, status, owner and ageing bucket - but by no DATE at all. The date range at the top of
+ * that screen is the COLLECTION period behind the cash cards; it never touched the dues list.
+ * So "what is due tomorrow" and "what is due next month" could not be asked.
+ *
+ * This is the window for a DUE date, so unlike the collection range it looks FORWARD. The maths
+ * is pure and the clock is an argument, exactly like `presetRange`, so it cannot flake at
+ * midnight and is independent of the browser timezone (IST calendar days, as the server uses).
+ */
+export type DuePresetKey = 'any' | 'overdue' | 'today' | 'tomorrow' | 'month' | 'next_month' | 'custom';
+
+export const DUE_PRESETS: Array<{ key: Exclude<DuePresetKey, 'custom'>; label: string }> = [
+  { key: 'any', label: 'Any due date' },
+  { key: 'overdue', label: 'Already overdue' },
+  { key: 'today', label: 'Due today' },
+  { key: 'tomorrow', label: 'Due tomorrow' },
+  { key: 'month', label: 'This month' },
+  { key: 'next_month', label: 'Next month' },
+];
+
+export function duePresetRange(key: DuePresetKey, now: Date = new Date()): DateRangeValue {
+  const { y, m, day } = tzYMD(now);
+  const today = new Date(Date.UTC(y, m - 1, day));
+  const fmt = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+  const shift = (n: number) => { const d = new Date(today); d.setUTCDate(today.getUTCDate() + n); return d; };
+  switch (key) {
+    // everything whose due date has already passed - the Overdue Fee card's own population
+    case 'overdue': return { to: fmt(shift(-1)) };
+    case 'today': return { from: fmt(today), to: fmt(today) };
+    case 'tomorrow': return { from: fmt(shift(1)), to: fmt(shift(1)) };
+    // a due window runs to the END of the month, not to today: the point is what is still to come
+    case 'month': return { from: fmt(new Date(Date.UTC(y, m - 1, 1))), to: fmt(new Date(Date.UTC(y, m, 0))) };
+    case 'next_month': return { from: fmt(new Date(Date.UTC(y, m, 1))), to: fmt(new Date(Date.UTC(y, m + 1, 0))) };
+    default: return {};
+  }
+}
+
+/** Which due preset a value corresponds to (for highlighting the active chip). */
+export function matchDuePreset(v: DateRangeValue, now: Date = new Date()): DuePresetKey {
+  const from = v.from || undefined;
+  const to = v.to || undefined;
+  if (!from && !to) return 'any';
+  for (const { key } of DUE_PRESETS) {
+    if (key === 'any') continue;
+    const r = duePresetRange(key, now);
+    if ((r.from || undefined) === from && (r.to || undefined) === to) return key;
+  }
+  return 'custom';
+}
+
+/**
+ * The control. Same markup and classes as `DateRange` so it reads as the same thing, with its own
+ * forward-looking presets and its own label - on a screen that already carries a collection-period
+ * range, the two must not be mistaken for each other.
+ */
+export function DueDateRange({
+  value, onChange, idPrefix = 'duedr', style,
+}: {
+  value: DateRangeValue;
+  onChange: (v: DateRangeValue) => void;
+  idPrefix?: string;
+  style?: React.CSSProperties;
+}) {
+  const active = matchDuePreset(value);
+  return (
+    <div className="daterange" role="group" aria-label="Due date" data-testid="due-range" style={style}>
+      <span className="fmulti-lbl"><Ic k="clock" />Due date</span>
+      {DUE_PRESETS.map((p) => (
+        <button
+          key={p.key} type="button"
+          className={`fchip${active === p.key ? ' on' : ''}`}
+          aria-pressed={active === p.key}
+          onClick={() => onChange(duePresetRange(p.key))}
+        >{p.label}</button>
+      ))}
+      <span className={`fchip dr-custom${active === 'custom' ? ' on' : ''}`}>
+        <Ic k="cal" />
+        <label htmlFor={`${idPrefix}-from`} className="dr-lbl">Due from</label>
+        <input
+          id={`${idPrefix}-from`} type="date" className="ainp dr-inp"
+          value={value.from ?? ''} onChange={(e) => onChange({ ...value, from: e.target.value || undefined })}
+        />
+        <label htmlFor={`${idPrefix}-to`} className="dr-lbl">Due to</label>
+        <input
+          id={`${idPrefix}-to`} type="date" className="ainp dr-inp"
+          value={value.to ?? ''} onChange={(e) => onChange({ ...value, to: e.target.value || undefined })}
+        />
+      </span>
+    </div>
+  );
+}

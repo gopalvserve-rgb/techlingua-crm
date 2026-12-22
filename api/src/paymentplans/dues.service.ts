@@ -34,6 +34,9 @@ export const BUCKET_LABEL: Record<Bucket, string> = {
   not_due: 'Not due', b_0_30: '0–30 days', b_31_60: '31–60 days', b_61_90: '61–90 days', b_90_plus: '90+ days',
 };
 
+/** FB-2026-060 - a yyyy-mm-dd day, or nothing. Never interpolated: it is still a bound param. */
+const isDay = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim());
+
 /** The overdue-days -> bucket CASE, shared by list + summary so they cannot disagree. */
 const BUCKET_CASE = `CASE
     WHEN d.days_overdue < 0 THEN 'not_due'
@@ -181,7 +184,14 @@ export class DuesService {
     )`;
   }
 
-  async list(scope: ResolvedScope, f: { bucket?: string[]; branch_ids?: number[]; vertical_ids?: number[]; course_ids?: number[]; owner_ids?: number[]; trainer_ids?: number[]; course_status?: string[]; source?: string[]; q?: string; limit?: number; sort?: string } = {}) {
+  /**
+   * FB-2026-060 (Md Alam, 9 Dec 2026) - "Total fees to come tomorrow, next month, next month.
+   * Overdue fees to come tomorrow ... how will we filter that fee?" Fee Management could be
+   * narrowed by student, branch, vertical, course, trainer, status, owner and ageing bucket, but
+   * by no DATE: `due_from` / `due_to` are the window on the instalment's own DUE DATE, so "what
+   * is to be collected this month" and "what is already overdue" are one question each.
+   */
+  async list(scope: ResolvedScope, f: { bucket?: string[]; branch_ids?: number[]; vertical_ids?: number[]; course_ids?: number[]; owner_ids?: number[]; trainer_ids?: number[]; course_status?: string[]; source?: string[]; q?: string; due_from?: string; due_to?: string; limit?: number; sort?: string } = {}) {
     const params: unknown[] = [];
     const cte = this.duesCte(scope, params);
     const conds: string[] = [];
@@ -196,6 +206,9 @@ export class DuesService {
     if (f.course_status?.length) { params.push(f.course_status); conds.push(`d.course_status = ANY($${params.length}::varchar[])`); }
     if (f.source?.length) { params.push(f.source); conds.push(`d.source = ANY($${params.length}::varchar[])`); }
     if (f.q) { params.push(`%${f.q}%`); conds.push(`(d.enrolment_no ILIKE $${params.length} OR d.student_name ILIKE $${params.length})`); }
+    // FB-2026-060 - the DUE-date window. A due with no date at all is outside any window.
+    if (isDay(f.due_from)) { params.push(f.due_from); conds.push(`d.due_date >= $${params.length}::date`); }
+    if (isDay(f.due_to)) { params.push(f.due_to); conds.push(`d.due_date <= $${params.length}::date`); }
     const where = conds.length ? ` WHERE ${conds.join(' AND ')}` : '';
     params.push(Math.min(Number(f.limit ?? 300), 1000));
     // FB-2026-025 - the chosen order decides WHICH rows the cap keeps, so it belongs on the server.
@@ -211,12 +224,16 @@ export class DuesService {
   }
 
   /** Totals: overall outstanding, by ageing bucket, by branch, by vertical. */
-  async summary(scope: ResolvedScope, f: { branch_ids?: number[]; vertical_ids?: number[] } = {}) {
+  async summary(scope: ResolvedScope, f: { branch_ids?: number[]; vertical_ids?: number[]; due_from?: string; due_to?: string } = {}) {
     const params: unknown[] = [];
     const cte = this.duesCte(scope, params);
     const conds: string[] = [];
     if (f.branch_ids?.length) { params.push(f.branch_ids); conds.push(`d.branch_id = ANY($${params.length}::bigint[])`); }
     if (f.vertical_ids?.length) { params.push(f.vertical_ids); conds.push(`d.vertical_id = ANY($${params.length}::bigint[])`); }
+    // FB-2026-060 - the ageing bars and the outstanding tiles answer the SAME question as the
+    // list below them, so the due-date window applies to both or the page contradicts itself.
+    if (isDay(f.due_from)) { params.push(f.due_from); conds.push(`d.due_date >= $${params.length}::date`); }
+    if (isDay(f.due_to)) { params.push(f.due_to); conds.push(`d.due_date <= $${params.length}::date`); }
     const where = conds.length ? ` WHERE ${conds.join(' AND ')}` : '';
 
     const totals = await this.db.one<any>(

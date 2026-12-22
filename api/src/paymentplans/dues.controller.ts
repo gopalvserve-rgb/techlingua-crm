@@ -11,6 +11,11 @@ function many(v?: string | string[]): number[] | undefined {
   const out = [...new Set(parts.map((x) => Number(String(x).trim())).filter((n) => Number.isInteger(n) && n > 0))];
   return out.length ? out : undefined;
 }
+/** FB-2026-060 - a yyyy-mm-dd day from the query, or undefined. Anything else is ignored. */
+function day(v?: string | string[]): string | undefined {
+  const s = String(Array.isArray(v) ? v[0] : v ?? '').trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : undefined;
+}
 function manyStr(v?: string | string[]): string[] | undefined {
   if (v == null) return undefined;
   const out = (Array.isArray(v) ? v : [v]).flatMap((x) => String(x).split(',')).map((s) => s.trim()).filter(Boolean);
@@ -33,6 +38,8 @@ export class DuesController {
       course_status: manyStr(q?.course_status ?? q?.status),
       q: q?.q, limit: q?.limit ? Number(q.limit) : undefined,
       sort: q?.sort ? String(q.sort) : undefined,
+      // FB-2026-060 - the DUE-date window ("what is to be collected this month / tomorrow")
+      due_from: day(q?.due_from), due_to: day(q?.due_to),
     });
   }
 
@@ -41,6 +48,7 @@ export class DuesController {
   summary(@CurrentScope() scope: ResolvedScope, @Query() q: any) {
     return this.svc.summary(scope, {
       branch_ids: many(q?.branch_ids ?? q?.branch_id), vertical_ids: many(q?.vertical_ids ?? q?.vertical_id),
+      due_from: day(q?.due_from), due_to: day(q?.due_to),
     });
   }
 

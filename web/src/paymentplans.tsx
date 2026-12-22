@@ -21,7 +21,7 @@ import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete
 import { CollectModal } from './sprint5';
 import { RowMenu, RowMenuItem } from './rowactions';
 import { AuditHistoryModal, FeeCards, FeeLedgerModal, PLAN_WORDS, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
-import { DateRange, navList, navRange } from './daterange';
+import { DateRange, DueDateRange, navList, navRange } from './daterange';
 import { askConfirm, askText } from './askdialog';
 
 const dt = (v?: unknown) => (v ? new Date(String(v)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
@@ -494,6 +494,17 @@ export function FeeDuesScreen() {
   const [ledgerFor, setLedgerFor] = useState<any>(null);               // Fee ledger / Reverse payment (4 Sep)
   const [auditFor, setAuditFor] = useState<any>(null);                 // Payment-terms + level history
   const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
+  /**
+   * FB-2026-060 (client, 9 Dec 2026) - "Total fees to come tomorrow, next month, next month.
+   * Overdue fees to come tomorrow ... how will we filter that fee? How will we filter that
+   * student?" The range above is the COLLECTION period behind the cash cards and never touched
+   * this list; this one is the instalment's own DUE DATE, and it filters the list, the ageing
+   * bars and the outstanding tiles together. A card may hand it a window in the URL
+   * (`due_from` / `due_to`) the way the Overdue Fee card already hands over its ageing buckets.
+   */
+  const [due, setDue] = useState<{ from?: string; to?: string }>(
+    () => ({ from: navList('due_from')[0], to: navList('due_to')[0] }),
+  );
   // FB-2026-025 (client, 27 Nov 2026) - "put the sorting option here too, like the Leads list;
   // it will be the newest-first system". Sorted on the SERVER (the row cap must keep the rows
   // the chosen order puts first), newest enrolment first by default.
@@ -527,12 +538,16 @@ export function FeeDuesScreen() {
   if (fOwners.length) qs.set('owner_ids', fOwners.join(','));
   if (fTrainers.length) qs.set('trainer_ids', fTrainers.join(','));
   if (fStatus.length) qs.set('course_status', fStatus.join(','));
+  if (due.from) qs.set('due_from', due.from);
+  if (due.to) qs.set('due_to', due.to);
   qs.set('sort', sort);
   const key = `${qs.toString()}~${tick}`;
   const list = useFetch<any[]>(`/fee-dues?${qs.toString()}`, [key]);
   const sQs = new URLSearchParams();
   if (fBranches.length) sQs.set('branch_ids', fBranches.join(','));
   if (fVerticals.length) sQs.set('vertical_ids', fVerticals.join(','));
+  if (due.from) sQs.set('due_from', due.from);
+  if (due.to) sQs.set('due_to', due.to);
   const summary = useFetch<any>(`/fee-dues/summary?${sQs.toString()}`, [`${sQs.toString()}~${tick}`]);
   // client 31 Oct (12): one row per enrolment. The API lists each unpaid instalment; a student
   // with 3 instalments due showed 3 times.
@@ -577,6 +592,8 @@ export function FeeDuesScreen() {
       </div>
       <div className="filters" style={{ marginBottom: 12 }}>
         <label className="fchip"><Ic k="search" /><input placeholder="Search student / enrolment" value={q} onChange={(e) => setQ(e.target.value)} style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }} /></label>
+        {/* FB-2026-060 - "what is to be collected tomorrow / this month / next month" */}
+        <DueDateRange value={due} onChange={setDue} />
         <FilterMulti label="Ageing" icon="clock" value={fBucket as any} options={asOpts([['not_due', 'Not due'], ['b_0_30', '0–30 days'], ['b_31_60', '31–60 days'], ['b_61_90', '61–90 days'], ['b_90_plus', '90+ days']]) as any} onChange={setFBucket as any} />
         <FilterMulti label="Branch" icon="branch" value={fBranches} options={(ref.branches ?? []) as any} onChange={setFBranches} />
         <FilterMulti label="Vertical" icon="ops" value={fVerticals} options={(ref.verticals ?? []) as any} onChange={setFVerticals} />
