@@ -16,6 +16,7 @@ import { DuplicatePanel } from './mergemodal';
 import { LeadTransferModal, ReassignScopeFilters, UserScope } from './leadtransfer';
 import { ConvertStudentModal } from './convertstudent';
 import { toast, useRef_, Named, selectableUsers } from './refdata';
+import { leadNotes, leadEvents, isSystemRecord } from './leadhistory';
 
 interface Stage { id: number; name: string; sort_order: number; stage_type: string }
 interface Activity {
@@ -115,7 +116,9 @@ export function activityTitle(a: Activity, sourceName?: string): { tt: string; t
       const noun = a.to_value?.kind === 'task' ? 'Task' : 'Follow-up';
       return { tt: a.to_value?.action === 'completed' ? `${noun} completed` : a.to_value?.action === 'scheduled' ? `${noun} scheduled · ${fmtDT(a.to_value?.scheduled_at)}` : `${noun} updated`, td: a.note || '' };
     }
-    case 'note': return { tt: a.note || 'Note', td: 'Note added' };
+    // FB-2026-050 — a fee receipt / enrolment / refund sentence is also stored as type='note'.
+    // On the timeline it is a RECORD of something that happened, not a note somebody added.
+    case 'note': return { tt: a.note || 'Note', td: isSystemRecord(a) ? 'Record' : 'Note added' };
     // FB-2026-055 — this used to print the raw column names ("next_follow_up_at, priority").
     case 'field_change': {
       const lines = fieldChangeLines(a.to_value);
@@ -396,7 +399,10 @@ export function LeadSheet({ leadId: openLeadId, mode: initialMode = 'view', init
     </div></div>
   );
 
-  const notes = (lead.activities as Activity[]).filter((a) => a.type === 'note');
+  // FB-2026-050 — "the notes is only comment and remarks": typed notes and typed reassign
+  // remarks, never the sentences our own services write (fee receipts, enrolments, refunds).
+  const notes = leadNotes(lead.activities as Activity[]);
+  const events = leadEvents(lead.activities as Activity[]);
   // Call dispositions (leads-list "Log call disposition" + Start Calling outcomes) surface as
   // call notes on the Calls tab, not only on the Activity timeline.
   const callNotes = (lead.activities as Activity[]).filter((a) => a.type === 'disposition');
@@ -793,8 +799,8 @@ export function LeadSheet({ leadId: openLeadId, mode: initialMode = 'view', init
             </div>
             {tab === 'activity' && (
               <div className="tl">
-                {(lead.activities as Activity[]).length === 0 && <div className="empty-note">No activity yet</div>}
-                {(lead.activities as Activity[]).map((a) => {
+                {events.length === 0 && <div className="empty-note">No activity yet</div>}
+                {events.map((a) => {
                   const { tt, td } = activityTitle(a, lead.source_name);
                   return (
                     <div className="tl-item" key={a.id}>
@@ -1086,7 +1092,8 @@ export function LeadNotesModal({ leadId, onClose, onChanged }: { leadId: number;
     try { setLead(await api.get<any>(`/leads/${leadId}`)); } catch (e: any) { toast(e.message, true); }
   };
   useEffect(() => { load(); /* eslint-disable-line react-hooks/exhaustive-deps */ }, [leadId]);
-  const notes = ((lead?.activities ?? []) as Activity[]).filter((a) => a.type === 'note');
+  // FB-2026-050 — the same split as the lead sheet's Notes tab.
+  const notes = leadNotes((lead?.activities ?? []) as Activity[]);
   const save = async () => {
     if (!text.trim()) return;
     setBusy(true);
