@@ -18,6 +18,7 @@ import { ApprovalPolicyCard, NumberingCard } from './sprint5';
 import { ensureFbSdk, launchEmbeddedSignup } from './whatsappsignup';
 import { UserPicker } from './userpicker';
 import { askConfirm } from './askdialog';
+import { frozenNumbersIn, unfilledMarkers, hasCallbackMarker } from './smsbody';
 
 /* ============================== types =============================== */
 
@@ -1766,6 +1767,10 @@ export function SmsTemplateModal({ initial, onClose, onSaved }: {
 
   const kinds = markerKindsOf(body);
   const markers = kinds.length;
+  // FB-2026-046 — what this body will really do: numbers frozen in the approved text, and
+  // whether it has a call-back marker at all.
+  const frozenNumbers = frozenNumbersIn(body);
+  const hasCbn = hasCallbackMarker(kinds);
   // one field per marker, in order: keep what was chosen, fill new markers with a sensible default
   const fields = kinds.map((k, i) => mapping[i] || defaultFieldFor(k, i));
   const setField = (i: number, v: string) => setMapping(() => { const next = [...fields]; next[i] = v; return next; });
@@ -1861,6 +1866,18 @@ export function SmsTemplateModal({ initial, onClose, onSaved }: {
                 Paste the EXACT text approved on the DLT portal, with its markers ({'{#var#}'}, {'{#cbn#}'}, {'{#num#}'} …).
                 This template has <b>{markers}</b> marker{markers === 1 ? '' : 's'} — choose what fills each one below.
               </div>
+              {/* FB-2026-046 — a number typed into the approved text cannot follow the Call-back
+                  number for leads, and nothing used to say so. */}
+              {frozenNumbers.length > 0 && (
+                <div className="bdg b-amber" style={{ marginTop: 8, display: 'block', whiteSpace: 'normal', lineHeight: 1.5 }}>
+                  This approved text has {frozenNumbers.length === 1 ? 'the number' : 'the numbers'}{' '}
+                  <b className="mono">{frozenNumbers.join(', ')}</b> written into it.
+                  DLT approved that exact wording, so the CRM cannot change it — this SMS will keep sending{' '}
+                  {frozenNumbers.length === 1 ? 'that number' : 'those numbers'} even if you change
+                  Vertical › Call-back number for leads{hasCbn ? '' : ', and there is no {#cbn#} marker here to fill from it'}.
+                  To make it follow the field, get a DLT template approved with {'{#cbn#}'} in place of the number.
+                </div>
+              )}
             </div>
             <div className="fld">
               <label htmlFor="s-dlt">DLT Template ID <span className="star">*</span></label>
@@ -1887,6 +1904,11 @@ export function SmsTemplateModal({ initial, onClose, onSaved }: {
                     </div>
                   ))}
                 </div>
+                {unfilledMarkers(kinds, fields).length > 0 && (
+                  <div className="bdg b-amber" style={{ marginTop: 8 }}>
+                    Nothing chosen for marker {unfilledMarkers(kinds, fields).join(', ')} — it will send blank.
+                  </div>
+                )}
               </div>
             )}
             <div className="fld">
@@ -2010,7 +2032,20 @@ export function SmsTemplates() {
         rows={rows.map((t): Cell[] => [
           { node: <b className="mono">{t.header}</b> },
           { node: <div><b>{t.name}</b><div className="sub" style={{ maxWidth: 320, whiteSpace: 'normal' }}>{t.body}</div></div> },
-          { node: <span>{t.trigger_name ?? t.trigger_event}<div className="sub">{markerKindsOf(t.body).length} marker(s)</div></span>, sort: t.trigger_name ?? t.trigger_event },
+          {
+            // FB-2026-046 — a number frozen in the approved text is flagged on the row, so it is
+            // visible without opening the template.
+            node: <span>{t.trigger_name ?? t.trigger_event}
+              <div className="sub">{markerKindsOf(t.body).length} marker(s)</div>
+              {frozenNumbersIn(t.body).length > 0 && (
+                <div className="sub" style={{ color: 'var(--amber, #b45309)' }}
+                  title="This number is part of the DLT-approved text — it will not follow Vertical › Call-back number for leads.">
+                  number fixed in text
+                </div>
+              )}
+            </span>,
+            sort: t.trigger_name ?? t.trigger_event,
+          },
           t.branch_name ?? 'All',
           t.vertical_name ?? 'All',
           t.dlt_template_id ? { node: <span className="mono sub">{t.dlt_template_id}</span> } : { b: ['Not set', 'b-amber'] },
