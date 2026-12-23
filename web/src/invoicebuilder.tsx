@@ -46,7 +46,10 @@ const STEPS: Array<{ id: string; n: string; label: string; hint: string }> = [
 ];
 const SECTION_LABEL: Record<string, string> = {
   header: 'Branding & header', invoice_info: 'Invoice information', student_info: 'Student information', fee_table: 'Fee breakdown table',
-  summary: 'Calculation summary', amount_words: 'Amount in words', payment: 'Payment details', custom: 'Additional details (custom fields)',
+  summary: 'Calculation summary',
+  // FB-2026-081(a) — the enrolment's payment plan printed on the invoice, draggable like the rest.
+  instalments: 'Instalment plan (down payment + due dates)',
+  amount_words: 'Amount in words', payment: 'Payment details', custom: 'Additional details (custom fields)',
   notes_terms: 'Terms, refund policy & instructions', footer: 'Signature, stamp & footer',
 };
 const STATUS_BADGE: Record<string, [string, string]> = {

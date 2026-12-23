@@ -9,7 +9,7 @@
  */
 
 export type SectionKey =
-  | 'header' | 'invoice_info' | 'student_info' | 'fee_table' | 'summary'
+  | 'header' | 'invoice_info' | 'student_info' | 'fee_table' | 'summary' | 'instalments'
   | 'amount_words' | 'payment' | 'custom' | 'notes_terms' | 'footer';
 
 export const SECTION_CATALOG: Array<{ key: SectionKey; label: string }> = [
@@ -18,6 +18,15 @@ export const SECTION_CATALOG: Array<{ key: SectionKey; label: string }> = [
   { key: 'student_info', label: 'Student information' },
   { key: 'fee_table', label: 'Fee breakdown table' },
   { key: 'summary', label: 'Calculation summary' },
+  /**
+   * FB-2026-081(a) (client, 18 Dec 2026, Administration › Fee Invoice Builder): "I will have to
+   * print the fee plan in this area … that installment plan we have to show on the invoice …
+   * this is the down payment, the first installment will come by 12-1, the second installment
+   * will come by this date." The schedule already exists on the enrolment (payment_plan +
+   * installment); this prints it. OFF by default, so no invoice already issued changes until he
+   * switches it on, and it can be dragged anywhere like every other section.
+   */
+  { key: 'instalments', label: 'Instalment plan' },
   { key: 'amount_words', label: 'Amount in words' },
   { key: 'payment', label: 'Payment details' },
   { key: 'custom', label: 'Additional details (custom fields)' },
@@ -177,8 +186,11 @@ export function defaultConfig(layout: InvoiceTemplateConfig['layout'] = 'profess
     },
     sections: SECTION_CATALOG.map((s) => ({
       key: s.key, title: s.key === 'fee_table' ? 'Fee Details' : s.key === 'payment' ? 'Payment Details'
-        : s.key === 'student_info' ? 'Billed To' : s.key === 'custom' ? 'Additional Details' : '',
-      visible: s.key === 'custom' ? false : s.key === 'payment' ? !minimal : true,
+        : s.key === 'student_info' ? 'Billed To' : s.key === 'custom' ? 'Additional Details'
+          : s.key === 'instalments' ? 'Instalment Plan' : '',
+      // FB-2026-081(a) — the instalment plan arrives OFF: an invoice already issued prints
+      // exactly as it printed before until he switches it on.
+      visible: s.key === 'custom' || s.key === 'instalments' ? false : s.key === 'payment' ? !minimal : true,
     })),
     invoice_fields: fieldsCopy(INVOICE_FIELDS).map((f) => (detailed ? { ...f, visible: true } : f)),
     student_fields: fieldsCopy(STUDENT_FIELDS).map((f) => (detailed ? { ...f, visible: true } : f)),
@@ -253,6 +265,24 @@ function seatNewSummaryRow(summary: Array<FieldDef & { key: SumKey }>, saved: un
   return [...rest.slice(0, at), row, ...rest.slice(at)];
 }
 
+/**
+ * FB-2026-081(a) — the same trap `seatNewSummaryRow` fixes, one level up: every template on the
+ * system was saved before 'instalments' existed, so `ordered` appends the new SECTION and it
+ * would print AFTER the signature and the footer. A section the catalogue has just gained goes
+ * where the catalogue puts it — directly after the calculation summary. Once the Super Admin
+ * saves the template (or drags the section) his own order is what counts, and this does nothing.
+ */
+function seatNewSection<T extends { key: SectionKey }>(sections: T[], saved: unknown): T[] {
+  const wasSaved = (Array.isArray(saved) ? saved : []).some((s: any) => s?.key === 'instalments');
+  const from = sections.findIndex((s) => s.key === 'instalments');
+  const after = sections.findIndex((s) => s.key === 'summary');
+  if (wasSaved || from < 0 || after < 0 || from === after + 1) return sections;
+  const row = sections[from];
+  const rest = sections.filter((_, i) => i !== from);
+  const at = rest.findIndex((s) => s.key === 'summary') + 1;
+  return [...rest.slice(0, at), row, ...rest.slice(at)];
+}
+
 export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
   const r: any = raw && typeof raw === 'object' ? raw : {};
   const layout = oneOf(r.layout, ['professional', 'minimal', 'detailed'] as const, 'professional');
@@ -260,12 +290,14 @@ export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
   const b = r.branding ?? {}; const f = r.footer ?? {}; const g = r.design ?? {}; const p = r.page ?? {};
   const secCat = SECTION_CATALOG.map((s) => ({ key: s.key, label: s.key, visible: true })) as FieldDef[];
   const savedSections = Array.isArray(r.sections) ? r.sections : d.sections;
-  const sections = ordered(savedSections.map((s: any) => ({ key: s?.key, label: 'x', visible: s?.visible })), secCat)
-    .map((s) => {
-      const saved = (savedSections as any[]).find((x) => x?.key === s.key);
-      const dflt = d.sections.find((x) => x.key === s.key)!;
-      return { key: s.key as SectionKey, visible: saved ? bool(saved.visible, dflt.visible) : dflt.visible, title: str(saved?.title, 60, dflt.title) };
-    });
+  const sections = seatNewSection(
+    ordered(savedSections.map((s: any) => ({ key: s?.key, label: 'x', visible: s?.visible })), secCat)
+      .map((s) => {
+        const saved = (savedSections as any[]).find((x) => x?.key === s.key);
+        const dflt = d.sections.find((x) => x.key === s.key)!;
+        return { key: s.key as SectionKey, visible: saved ? bool(saved.visible, dflt.visible) : dflt.visible, title: str(saved?.title, 60, dflt.title) };
+      }),
+    Array.isArray(r.sections) ? r.sections : null);
   return {
     v: 1, layout,
     page: {

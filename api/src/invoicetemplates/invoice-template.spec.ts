@@ -28,7 +28,16 @@ describe('sanitizeConfig', () => {
     expect(c.columns.slice(0, 2)).toEqual([{ key: 'total', label: 'Net Amount', visible: true }, { key: 'sno', label: '#', visible: false }]);
     expect(c.columns.some((x) => (x.key as string) === 'evil')).toBe(false);
     expect(c.columns).toHaveLength(COLUMN_CATALOG.length);
-    expect(c.sections.slice(0, 2).map((s) => s.key)).toEqual(['summary', 'header']);
+    /**
+     * The saved order still stands. FB-2026-081(a) adds ONE deliberate exception, and it is the
+     * reason the rule exists: 'instalments' is a section every saved template predates, so a
+     * plain append would print the instalment table after the signature and the footer. It is
+     * seated directly after the calculation summary instead — and only while the saved config
+     * has never carried it (see fb081-instalment-plan.spec.ts).
+     */
+    expect(c.sections.map((s) => s.key).filter((k) => k !== 'instalments').slice(0, 2)).toEqual(['summary', 'header']);
+    expect(c.sections.slice(0, 2).map((s) => s.key)).toEqual(['summary', 'instalments']);
+    expect(c.sections[2].key).toBe('header');
   });
 
   // FB-2026-034(a) (client, 1 Dec 2026) - PNG joins JPEG, so a logo with transparency survives

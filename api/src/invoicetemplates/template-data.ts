@@ -11,6 +11,15 @@ export interface InvoiceTplItem {
   cgst_minor: number; sgst_minor: number; igst_minor: number; total_minor: number;
 }
 
+/**
+ * FB-2026-081(a) — one row of the enrolment's payment plan, as the invoice prints it. The down
+ * payment is seq_no 0 so it leads the table, exactly as he described it ("this is the down
+ * payment, the first installment will come by 12-1").
+ */
+export interface InvoiceTplInstalment {
+  seq_no: number; label: string; due_date: string; amount_minor: number; paid_minor: number;
+}
+
 export interface InvoiceTplData {
   status: string;                                  // draft | issued | paid | cancelled
   supply: 'intra' | 'inter';
@@ -18,6 +27,8 @@ export interface InvoiceTplData {
   seller: { name: string; gstin: string; address: string; phone: string; email: string; branch: string; vertical: string; pan: string; state: string };
   vars: Record<string, string>;                    // every {{variable}} as display text
   items: InvoiceTplItem[];
+  /** FB-2026-081(a) — the enrolment's instalment schedule; empty when it has no plan. */
+  instalments: InvoiceTplInstalment[];
   sums: Record<string, number | null>;             // minor units; null = not applicable
   amount_in_words: string;
   notes: string; terms: string;
@@ -65,6 +76,32 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
        FROM fee_receipt fr LEFT JOIN "user" u ON u.id = fr.received_by
       WHERE fr.enrolment_id = $1::bigint AND fr.deleted_at IS NULL ORDER BY fr.received_at DESC, fr.id DESC LIMIT 1`, [eid]) : null;
 
+  /**
+   * FB-2026-081(a) — the ACTIVE (or completed) plan for this enrolment and its instalments. The
+   * down payment, when the plan carries one, leads the list as seq_no 0. Read-only: the plan is
+   * owned by the fee engine, the invoice only prints it.
+   */
+  const plan = eid ? await db.one(
+    `SELECT pp.id, pp.down_payment_minor, pp.start_date
+       FROM payment_plan pp
+      WHERE pp.enrolment_id = $1::bigint AND pp.deleted_at IS NULL AND pp.status IN ('active','completed')
+      ORDER BY pp.id DESC LIMIT 1`, [eid]) : null;
+  const instalments: InvoiceTplInstalment[] = [];
+  if (plan) {
+    const down = Number(plan.down_payment_minor ?? 0);
+    if (down > 0) {
+      instalments.push({ seq_no: 0, label: 'Down payment', due_date: d(plan.start_date), amount_minor: down, paid_minor: down });
+    }
+    for (const row of await db.query(
+      `SELECT i.seq_no, i.label, i.due_date, i.amount_minor, i.paid_minor
+         FROM installment i WHERE i.plan_id = $1::bigint ORDER BY i.seq_no, i.id`, [Number(plan.id)])) {
+      instalments.push({
+        seq_no: Number(row.seq_no), label: String(row.label ?? '').trim() || `Instalment ${Number(row.seq_no)}`,
+        due_date: d(row.due_date), amount_minor: Number(row.amount_minor ?? 0), paid_minor: Number(row.paid_minor ?? 0),
+      });
+    }
+  }
+
   const items: InvoiceTplItem[] = (gi.items ?? []).map((it: any, i: number) => {
     const qty = Number(it.qty ?? 1) || 1;
     const rate = Number(it.unit_price_minor ?? 0);
@@ -111,7 +148,7 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
       branch: String(gi.branch_name ?? ''), vertical: String(gi.vertical_name ?? ''), pan: String(gi.seller_pan ?? ''),
       state: gi.seller_state_name ? `${gi.seller_state_name}${gi.seller_state_code ? ` (${gi.seller_state_code})` : ''}` : '',
     },
-    vars, items,
+    vars, items, instalments,
     sums: {
       subtotal, registration_fee: null, admission_fee: null,
       // FB-2026-084(c) — the exam fee is a line of its own on the invoice, so it is a line of its
@@ -154,6 +191,12 @@ export function sampleTplData(supply: 'intra' | 'inter' = 'intra'): InvoiceTplDa
     seller: { name: 'British College of Language', gstin: '07ABCDE1234F1Z5', address: 'C-4, Vikaspuri, New Delhi 110018', phone: '+91 11 4000 0000',
       email: 'vikaspuri@bcl.example', branch: 'Vikaspuri', vertical: 'British College of Language', pan: 'ABCDE1234F', state: 'Delhi (07)' },
     vars, items,
+    instalments: [
+      { seq_no: 0, label: 'Down payment', due_date: '10 Nov 2026', amount_minor: 500000, paid_minor: 500000 },
+      { seq_no: 1, label: 'Instalment 1', due_date: '10 Dec 2026', amount_minor: 500000, paid_minor: 500000 },
+      { seq_no: 2, label: 'Instalment 2', due_date: '10 Jan 2027', amount_minor: 500000, paid_minor: 0 },
+      { seq_no: 3, label: 'Instalment 3', due_date: '10 Feb 2027', amount_minor: 550000, paid_minor: 0 },
+    ],
     sums: { subtotal: 2250000, registration_fee: null, admission_fee: null, course_fee: 1525424, exam_fee: 211864, additional_charges: null, discount: 200000, coupon_discount: null,
       taxable: 1737288, cgst: supply === 'intra' ? 156356 : 0, sgst: supply === 'intra' ? 156356 : 0, igst: supply === 'inter' ? 312712 : 0, round_off: 0,
       grand_total: 2050000, amount_paid: 1000000, previous_balance: null, outstanding: 1050000, down_payment: 500000 },

@@ -387,6 +387,73 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       }
       y += gap;
     },
+    /**
+     * FB-2026-081(a) — "I will have to print the fee plan in this area … that installment plan we
+     * have to show on the invoice … this is the down payment, the first installment will come by
+     * 12-1, the second installment will come by this date."
+     *
+     * The enrolment's own schedule, printed. Nothing is computed here — the amounts and the due
+     * dates are the fee engine's (payment_plan + installment), and Balance is simply what the row
+     * still owes. An enrolment with no plan prints no section at all, so switching it on cannot
+     * put an empty heading on an invoice that has no instalments.
+     */
+    instalments: () => {
+      const rows = data.instalments ?? [];
+      if (!rows.length) return;
+      sectionTitle(cfg.sections.find((s) => s.key === 'instalments')?.title ?? '');
+      const CAT: Array<{ label: string; width: number; align: 'left' | 'right' | 'center' }> = [
+        { label: '#', width: 7, align: 'center' },
+        { label: 'Instalment', width: 33, align: 'left' },
+        { label: 'Due Date', width: 18, align: 'left' },
+        { label: 'Amount', width: 14, align: 'right' },
+        { label: 'Paid', width: 14, align: 'right' },
+        { label: 'Balance', width: 14, align: 'right' },
+      ];
+      const totalW = CAT.reduce((t, c) => t + c.width, 0);
+      let cx = M;
+      const geo = CAT.map((c) => { const w = (c.width / totalW) * W; const g = { ...c, x: cx, w }; cx += w; return g; });
+      const rowH = fs + (cfg.design.spacing === 'compact' ? 8 : 11);
+      const PADX = 3;
+      const head = () => {
+        ensure(rowH * 2);
+        p.rect(M, y, W, rowH, mix(accent, 0.86));
+        for (const g of geo) {
+          p.text(PdfPage.clip(g.label, g.w - PADX * 2, fs - 1, 'Helvetica-Bold'), g.x + PADX, y + rowH / 2 + (fs - 1) / 2.8,
+            { size: fs - 1, font: 'Helvetica-Bold', color: INK, align: g.align, width: g.w - PADX * 2 });
+        }
+        y += rowH;
+      };
+      head();
+      const cells = (r: typeof rows[number]): string[] => {
+        const bal = Math.max(0, Number(r.amount_minor) - Number(r.paid_minor));
+        return [
+          r.seq_no > 0 ? String(r.seq_no) : '-', r.label, r.due_date || '-',
+          money(r.amount_minor), r.paid_minor ? money(r.paid_minor) : '-', bal ? money(bal) : '-',
+        ];
+      };
+      rows.forEach((r, i) => {
+        if (y + rowH > PH - M - FOOT) { newPage(); head(); }
+        if (cfg.design.striped && i % 2 === 1) p.rect(M, y, W, rowH, rgb('#f7f7fb'));
+        const vals = cells(r);
+        geo.forEach((g, ci) => p.text(PdfPage.clip(vals[ci], g.w - PADX * 2, fs), g.x + PADX, y + rowH / 2 + fs / 2.8,
+          { size: fs, color: INK, align: g.align, width: g.w - PADX * 2 }));
+        y += rowH;
+        if (cfg.design.borders) p.line(M, y, PW - M, y, { color: RULE, width: 0.4 });
+      });
+      // the plan's own total, so the schedule can be checked against the invoice at a glance
+      const tot = rows.reduce((t, r) => t + Number(r.amount_minor), 0);
+      const paid = rows.reduce((t, r) => t + Number(r.paid_minor), 0);
+      if (y + rowH > PH - M - FOOT) { newPage(); head(); }
+      const totals = ['', 'Total', '', money(tot), money(paid), money(Math.max(0, tot - paid))];
+      geo.forEach((g, ci) => {
+        if (!totals[ci]) return;
+        p.text(PdfPage.clip(totals[ci], g.w - PADX * 2, fs, 'Helvetica-Bold'), g.x + PADX, y + rowH / 2 + fs / 2.8,
+          { size: fs, font: 'Helvetica-Bold', color: INK, align: g.align, width: g.w - PADX * 2 });
+      });
+      y += rowH;
+      if (cfg.design.borders) { for (const g of geo.slice(1)) p.line(g.x, y - rowH * (rows.length + 1), g.x, y, { color: RULE, width: 0.3 }); }
+      y += gap;
+    },
     amount_words: () => {
       if (!data.amount_in_words) return;
       ensure(fs * 3.5);
