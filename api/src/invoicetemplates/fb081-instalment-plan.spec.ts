@@ -152,7 +152,9 @@ describe('FB-2026-081 (a) — what it prints once he switches it on', () => {
 
   it('a plan with no down payment starts at instalment 1', () => {
     const base = sampleTplData();
-    const data: InvoiceTplData = { ...base, instalments: base.instalments.filter((i) => i.seq_no > 0) };
+    // FB-2026-087 — the down payment is row #1 of the schedule, so it is told apart by its
+    // LABEL (DOWN_PAYMENT_LABEL), never by seq_no.
+    const data: InvoiceTplData = { ...base, instalments: base.instalments.filter((i) => i.label !== 'Down payment') };
     const d = drawn(renderInvoiceTemplate(on(), data));
     expect(has(d, 'Down payment')).toBe(false);
     expect(has(d, 'Instalment 1')).toBe(true);

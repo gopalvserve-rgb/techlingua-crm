@@ -77,21 +77,29 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
       WHERE fr.enrolment_id = $1::bigint AND fr.deleted_at IS NULL ORDER BY fr.received_at DESC, fr.id DESC LIMIT 1`, [eid]) : null;
 
   /**
-   * FB-2026-081(a) — the ACTIVE (or completed) plan for this enrolment and its instalments. The
-   * down payment, when the plan carries one, leads the list as seq_no 0. Read-only: the plan is
-   * owned by the fee engine, the invoice only prints it.
+   * FB-2026-081(a) — the ACTIVE (or completed) plan for this enrolment and its instalments.
+   * Read-only: the plan is owned by the fee engine, the invoice only prints it.
+   *
+   * FB-2026-087 (client, 24 Dec 2026) — "you are showing down payment 20,000 paid, then another
+   * down payment column came, which is unpaid … first it is showing paid, then it is showing
+   * unpaid." The original (a) build PREPENDED a synthetic down-payment row on top of the
+   * schedule. It should never have: `generateSchedule()` already writes the down payment as
+   * `installment` row #1 (`DOWN_PAYMENT_LABEL`) and asserts the rows sum EXACTLY to the plan
+   * total — the same fact FB-2026-039 turned into `installmentCountSql()`. So the row was always
+   * a duplicate, it double-counted the down payment in the Total line, it pushed every real row's
+   * `#` up by one, and its hard-coded `paid_minor: down` CLAIMED the down payment was paid when
+   * the client had taken nothing (his screenshot: 'Amount Paid 0.00' above, '20,000 paid' below).
+   * Probed on the live data before removing it: of 34 active/completed plans, all 17 that carry a
+   * down payment already have its `installment` row, and every plan's rows sum to its total — no
+   * plan needs the synthetic row. The schedule is printed exactly as the fee engine stored it.
    */
   const plan = eid ? await db.one(
-    `SELECT pp.id, pp.down_payment_minor, pp.start_date
+    `SELECT pp.id, pp.start_date
        FROM payment_plan pp
       WHERE pp.enrolment_id = $1::bigint AND pp.deleted_at IS NULL AND pp.status IN ('active','completed')
       ORDER BY pp.id DESC LIMIT 1`, [eid]) : null;
   const instalments: InvoiceTplInstalment[] = [];
   if (plan) {
-    const down = Number(plan.down_payment_minor ?? 0);
-    if (down > 0) {
-      instalments.push({ seq_no: 0, label: 'Down payment', due_date: d(plan.start_date), amount_minor: down, paid_minor: down });
-    }
     for (const row of await db.query(
       `SELECT i.seq_no, i.label, i.due_date, i.amount_minor, i.paid_minor
          FROM installment i WHERE i.plan_id = $1::bigint ORDER BY i.seq_no, i.id`, [Number(plan.id)])) {
@@ -191,11 +199,13 @@ export function sampleTplData(supply: 'intra' | 'inter' = 'intra'): InvoiceTplDa
     seller: { name: 'British College of Language', gstin: '07ABCDE1234F1Z5', address: 'C-4, Vikaspuri, New Delhi 110018', phone: '+91 11 4000 0000',
       email: 'vikaspuri@bcl.example', branch: 'Vikaspuri', vertical: 'British College of Language', pan: 'ABCDE1234F', state: 'Delhi (07)' },
     vars, items,
+    // FB-2026-087 — the preview mirrors what the fee engine really stores: the down payment IS
+    // row #1 of the schedule (generateSchedule), not a row sitting above it.
     instalments: [
-      { seq_no: 0, label: 'Down payment', due_date: '10 Nov 2026', amount_minor: 500000, paid_minor: 500000 },
-      { seq_no: 1, label: 'Instalment 1', due_date: '10 Dec 2026', amount_minor: 500000, paid_minor: 500000 },
-      { seq_no: 2, label: 'Instalment 2', due_date: '10 Jan 2027', amount_minor: 500000, paid_minor: 0 },
-      { seq_no: 3, label: 'Instalment 3', due_date: '10 Feb 2027', amount_minor: 550000, paid_minor: 0 },
+      { seq_no: 1, label: 'Down payment', due_date: '10 Nov 2026', amount_minor: 500000, paid_minor: 500000 },
+      { seq_no: 2, label: 'Instalment 1 of 3', due_date: '10 Dec 2026', amount_minor: 500000, paid_minor: 500000 },
+      { seq_no: 3, label: 'Instalment 2 of 3', due_date: '10 Jan 2027', amount_minor: 500000, paid_minor: 0 },
+      { seq_no: 4, label: 'Instalment 3 of 3', due_date: '10 Feb 2027', amount_minor: 550000, paid_minor: 0 },
     ],
     sums: { subtotal: 2250000, registration_fee: null, admission_fee: null, course_fee: 1525424, exam_fee: 211864, additional_charges: null, discount: 200000, coupon_discount: null,
       taxable: 1737288, cgst: supply === 'intra' ? 156356 : 0, sgst: supply === 'intra' ? 156356 : 0, igst: supply === 'inter' ? 312712 : 0, round_off: 0,
