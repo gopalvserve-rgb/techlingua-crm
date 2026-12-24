@@ -44,6 +44,104 @@ interface NormItem {
   discount_value: number; gst_pct: number; computed: GstLineComputed;
 }
 
+/** FB-2026-081 (b)+(c) — one selected level of an enrolment, as `enrolment_level` stores it. */
+export interface EnrolmentLevelRow {
+  code: string; label: string | null; fee_minor: string | number; discount_minor: string | number;
+}
+
+/** `discount_value` for an 'amount' discount is read in RUPEES (rupeesToMinor), so write it as one. */
+const minorToRupees = (minor: number): string => (minor / 100).toFixed(2);
+
+/**
+ * FB-2026-081 (b)+(c) (Md Alam, 18 Dec 2026; "yes you can start", 23 Dec) — the fee table prints
+ * ONE LINE PER COURSE LEVEL, each with its own discount, instead of one lumped course-fee line.
+ *
+ * Only the DEFAULT lines of a NEW invoice are built here. An invoice that already exists keeps
+ * the `gst_invoice_item` rows it was created with, so nothing already issued can change.
+ *
+ * The enrolment totals stay the source of truth — the itemisation must reconcile to them
+ * exactly, or it is not used at all:
+ *   * no levels (11 of 39 live enrolments) → the single lumped line, byte-identical to before;
+ *   * Σ level fee ≠ enrolment fee, or fee − discount ≠ net → fall back to the lumped line, so a
+ *     drifted enrolment is never itemised into numbers that misstate it;
+ *   * otherwise one line per level at its own fee, and the discount spread over those lines.
+ *
+ * Where the discount comes from (`enrolment.discount_scope`):
+ *   * 'level' AND the level rows add up to the enrolment's discount → each level's OWN discount,
+ *     which is what he asked to see;
+ *   * anything else ('overall', or 'level' with the per-level figures not written — live enrolment
+ *     30 is exactly that) → the enrolment's one discount spread pro-rata by fee, the rounding
+ *     remainder going on the LAST line so the lines always sum to the discount exactly.
+ *
+ * The exam fee is unchanged: one separate, non-discounted line, so the total still reconciles to
+ * Net + Exam fee + Tax.
+ */
+export function enrolmentDefaultItems(e: any, levels: EnrolmentLevelRow[] = []) {
+  const gstPct = e.seller_gst_enabled === false ? 0 : Number(e.seller_gst_pct ?? 18);
+  const courseName = String(e.course_name ?? '').trim();
+  const examFee = Number(e.exam_fee_minor ?? 0);
+  const courseId = e.course_id ?? null;
+
+  const examLine = examFee > 0 ? [{
+    course_id: courseId,
+    description: courseName ? `${courseName} — exam fee` : 'Exam fee',
+    qty: 1,
+    unit_price_minor: examFee,
+    discount_type: 'amount' as const, discount_value: 0,
+    gst_pct: gstPct,
+  }] : [];
+
+  // the one lumped line, exactly as it has always been built
+  const lumped = () => [{
+    course_id: courseId,
+    description: courseName ? `${courseName} — course fee` : 'Course fee',
+    qty: 1,
+    // the enrolment's NET fee (fee - discount) is the taxable value; GST is added ON TOP.
+    unit_price_minor: Number(e.net_fee_minor),
+    discount_type: 'amount' as const, discount_value: 0,
+    // FB-2026-082 — the VERTICAL's rate, and 0 when that vertical does not charge GST.
+    // This was a hard-coded 18, which is exactly the "whether we click it or not" he saw.
+    gst_pct: gstPct,
+  }, ...examLine];
+
+  const fees = levels.map((l) => Math.trunc(Number(l.fee_minor ?? 0)));
+  const grossSum = fees.reduce((a, b) => a + b, 0);
+  const fee = Number(e.fee_minor ?? 0);
+  const discount = Number(e.discount_minor ?? 0);
+  const net = Number(e.net_fee_minor ?? 0);
+  if (!levels.length || grossSum <= 0 || grossSum !== fee || fee - discount !== net) return lumped();
+
+  // the per-level discounts, as written
+  const own = levels.map((l) => Math.trunc(Number(l.discount_minor ?? 0)));
+  const useOwn = String(e.discount_scope ?? 'overall') === 'level'
+    && own.reduce((a, b) => a + b, 0) === discount;
+
+  let cuts: number[];
+  if (useOwn) {
+    cuts = own;
+  } else {
+    // pro-rata by fee, the remainder on the last line so Σ cuts === discount to the paise
+    cuts = fees.map((f) => Math.floor((discount * f) / grossSum));
+    cuts[cuts.length - 1] += discount - cuts.reduce((a, b) => a + b, 0);
+  }
+
+  return [
+    ...levels.map((l, i) => ({
+      course_id: courseId,
+      description: (() => {
+        const lvl = String(l.label ?? '').trim() || String(l.code ?? '').trim();
+        if (!lvl) return courseName ? `${courseName} — course fee` : 'Course fee';
+        return courseName ? `${courseName} — ${lvl}` : lvl;
+      })(),
+      qty: 1,
+      unit_price_minor: fees[i],
+      discount_type: 'amount' as const, discount_value: minorToRupees(cuts[i]),
+      gst_pct: gstPct,
+    })),
+    ...examLine,
+  ];
+}
+
 @Injectable()
 export class InvoiceService {
   private readonly log = new Logger('Invoices');
@@ -515,6 +613,14 @@ export class InvoiceService {
       params,
     );
     if (!e) throw new NotFoundException('Enrolment not found (or outside your access)');
+    // FB-2026-081 (b)+(c) — the levels this enrolment covers, in the order he arranged them.
+    const levels = await this.db.query<EnrolmentLevelRow>(
+      `SELECT el.code, el.label, el.fee_minor, el.discount_minor
+         FROM enrolment_level el
+        WHERE el.enrolment_id = $1::bigint
+        ORDER BY el.ordering, el.id`,
+      [enrolmentId],
+    );
     return {
       enrolment_id: Number(e.id), quotation_id: e.quotation_id, lead_id: e.lead_id, student_id: e.student_profile_id,
       branch_id: Number(e.branch_id), vertical_id: Number(e.vertical_id), pipeline_id: e.pipeline_id,
@@ -525,30 +631,7 @@ export class InvoiceService {
       seller_gst_enabled: e.seller_gst_enabled !== false, seller_gst_pct: Number(e.seller_gst_pct ?? 18),
       buyer_name: e.lead_name, buyer_email: e.lead_email, buyer_phone: e.lead_phone,
       buyer_address: null, buyer_state_id: e.lead_state_id != null ? Number(e.lead_state_id) : null,
-      defaultItems: [
-        {
-          course_id: e.course_id ?? null,
-          description: e.course_name ? `${e.course_name} — course fee` : 'Course fee',
-          qty: 1,
-          // the enrolment's NET fee (fee - discount) is the taxable value; GST is added ON TOP.
-          unit_price_minor: Number(e.net_fee_minor),
-          discount_type: 'amount', discount_value: 0,
-          // FB-2026-082 — the VERTICAL's rate, and 0 when that vertical does not charge GST.
-          // This was a hard-coded 18, which is exactly the "whether we click it or not" he saw.
-          gst_pct: e.seller_gst_enabled === false ? 0 : Number(e.seller_gst_pct ?? 18),
-        },
-        // EXAM FEE (dev/140 item 3) — a SEPARATE, non-discounted line added on top of the net fee,
-        // only when the enrolment carries one. GST applies on top like any other line; the invoice
-        // Total therefore reconciles to Net + Exam fee + Tax.
-        ...(Number(e.exam_fee_minor) > 0 ? [{
-          course_id: e.course_id ?? null,
-          description: e.course_name ? `${e.course_name} — exam fee` : 'Exam fee',
-          qty: 1,
-          unit_price_minor: Number(e.exam_fee_minor),
-          discount_type: 'amount', discount_value: 0,
-          gst_pct: e.seller_gst_enabled === false ? 0 : Number(e.seller_gst_pct ?? 18),
-        }] : []),
-      ],
+      defaultItems: enrolmentDefaultItems(e, levels),
     };
   }
 
