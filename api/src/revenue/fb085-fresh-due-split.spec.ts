@@ -79,6 +79,23 @@ describe('FB-2026-085 — the Fresh / Due Fee Collection split', () => {
       expect(lateral![1]).not.toMatch(/\$\d+/);
     });
 
+    /**
+     * Found by the LIVE probe on 25 Dec, not here: every grouped query must build its label from
+     * the expression it groups by, or Postgres refuses the query outright. Monthly was writing
+     * `to_char(received_at, 'Mon YYYY')` while grouping by `date_trunc('month', received_at)` and
+     * had been answering 500 on both Revenue and Collection Reports. A fake db cannot catch this
+     * — it never parses the SQL — so the shape is asserted instead.
+     */
+    it('every dimension labels itself from the expression it GROUPS BY', async () => {
+      for (const dim of ['day', 'month'] as const) {
+        const { sql, db } = spyDb([[], []]);
+        await new RevenueService(db, resolver).collection({} as any, { group_by: dim });
+        const m = /SELECT (.*?) AS label/s.exec(sql[0])!;
+        const group = /GROUP BY (.*?) ORDER BY/s.exec(sql[0])![1].trim();
+        expect(m[1]).toContain(group);
+      }
+    });
+
     it('leaves a reversed receipt out of the first-receipt decision', async () => {
       const { sql, db } = spyDb([[], []]);
       await new RevenueService(db, resolver).collection({} as any, { group_by: 'branch' });

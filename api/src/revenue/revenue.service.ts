@@ -42,7 +42,16 @@ function dimSql(dim: Dimension, moneyAlias: string, dateCol: string): { select: 
     case 'day':
       return { select: `to_char((${dateCol} AT TIME ZONE '${APP_TZ}')::date, 'DD-MM-YYYY')`, join: '', group: `(${dateCol} AT TIME ZONE '${APP_TZ}')::date`, order: `(${dateCol} AT TIME ZONE '${APP_TZ}')::date` };
     case 'month':
-      return { select: `to_char((${dateCol} AT TIME ZONE '${APP_TZ}'), 'Mon YYYY')`, join: '', group: `date_trunc('month', (${dateCol} AT TIME ZONE '${APP_TZ}'))`, order: `date_trunc('month', (${dateCol} AT TIME ZONE '${APP_TZ}'))` };
+      /**
+       * The label MUST be built from the grouped expression, not from the raw column. Written as
+       * `to_char((received_at AT TIME ZONE tz), 'Mon YYYY')` while grouping by
+       * `date_trunc('month', …)`, Postgres rejects the whole query — "column fr.received_at must
+       * appear in the GROUP BY clause" — so Revenue and Collection Reports answered 500 on every
+       * Monthly request. Found on 25 Dec by the live probe for FB-2026-085, not by a unit test:
+       * the fake dbs never parse the SQL. (Daily was always fine — its label is built from the
+       * same `::date` expression it groups by.)
+       */
+      return { select: `to_char(date_trunc('month', (${dateCol} AT TIME ZONE '${APP_TZ}')), 'Mon YYYY')`, join: '', group: `date_trunc('month', (${dateCol} AT TIME ZONE '${APP_TZ}'))`, order: `date_trunc('month', (${dateCol} AT TIME ZONE '${APP_TZ}'))` };
     case 'branch':
       return { select: `b.name`, join: `JOIN branch b ON b.id = ${moneyAlias}.branch_id`, group: `b.name`, order: `b.name` };
     case 'vertical':
