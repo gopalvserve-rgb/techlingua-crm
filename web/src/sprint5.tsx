@@ -26,7 +26,7 @@ import {
   DiscountType, LineDraft, computeTotals, fmtINR, minorToInput, parseRupees,
 } from './money';
 import { CONVERSION_LABEL_COUNSELLOR } from './metrics';
-import { DateRange, fmtDateTimeIST, presetRange, istDay, navRange } from './daterange';
+import { DateRange, fmtDateTimeIST, presetRange, istDay, navRange, navList } from './daterange';
 import { RowMenu, RowMenuItem } from './rowactions';
 import { EnrolLevelPicker, FeeConfigFields, FilterMulti, LevelSelection, ScreenCtx, feePlanBody, useFeeConfig, useWaCloudChat } from './dyn';
 import { PhoneActions } from './contactactions';
@@ -1961,9 +1961,14 @@ export function FeeCollection() {
   // Global top-bar scope (Branch › Vertical) seeds these; the in-panel filters narrow further.
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
+  // FB-2026-085 — opened from the Fresh / Due Fee Collection card on Collection Reports, this list
+  // shows exactly that card's receipts. A chip says so and clears it, so nobody is left looking at
+  // a filtered list with no sign of why. No `split` in the URL → the whole list, as before.
+  const [split, setSplit] = useState<string>(() => navList('split')[0] ?? '');
   const fq = new URLSearchParams();
   if (range.from) fq.set('from', range.from);
   if (range.to) fq.set('to', range.to);
+  if (split) fq.set('split', split);
   if (fBranches.length) fq.set('branch_ids', fBranches.join(','));
   if (fVerticals.length) fq.set('vertical_ids', fVerticals.join(','));
   fq.set('include_reversed', '1');   // reversed payments stay on record, struck through (4 Sep)
@@ -2000,6 +2005,12 @@ export function FeeCollection() {
         <FilterMulti label="Branch" icon="branch" value={fBranches} options={(ref.branches ?? []) as any} onChange={setFBranches} />
         <FilterMulti label="Vertical" icon="ops" value={fVerticals} options={(ref.verticals ?? []) as any} onChange={setFVerticals} />
         <DateRange value={range} onChange={setRange} idPrefix="fees-dr" />
+        {split === 'fresh' || split === 'due' ? (
+          <button className="fchip on" onClick={() => setSplit('')} data-testid="fees-split-chip"
+            title="Showing only these receipts — click to show all">
+            <Ic k="check" />{split === 'fresh' ? 'Fresh Collection only' : 'Due Fee Collection only'}<Ic k="x" />
+          </button>
+        ) : null}
       </div>
       <HBars title="Collection by mode"
         rows={(s?.by_mode ?? []).map((m: any) => ({

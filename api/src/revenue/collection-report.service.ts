@@ -59,13 +59,16 @@ export class CollectionReportService {
     const columns: Array<{ key: string; label: string; type: 'text' | 'money' | 'number' }> = [
       { key: 'label', label: dimLabel, type: 'text' },
       { key: 'gross_minor', label: 'Gross collected', type: 'money' },
+      // FB-2026-085 — the split he asked for travels into every export, not just the screen.
+      { key: 'fresh_minor', label: 'Fresh collection', type: 'money' },
+      { key: 'due_minor', label: 'Due fee collection', type: 'money' },
       { key: 'refunds_minor', label: 'Refunds', type: 'money' },
       { key: 'net_minor', label: 'Net collected', type: 'money' },
       { key: 'receipts_n', label: 'Receipts', type: 'number' },
     ];
-    const rows: unknown[][] = (rep.rows as any[]).map((r) => [r.label, r.gross_minor, r.refunds_minor, r.net_minor, r.receipts_n]);
+    const rows: unknown[][] = (rep.rows as any[]).map((r) => [r.label, r.gross_minor, r.fresh_minor, r.due_minor, r.refunds_minor, r.net_minor, r.receipts_n]);
     const t = rep.totals as any;
-    rows.push(['TOTAL', t.gross_minor, t.refunds_minor, t.net_minor, t.receipts_n]);
+    rows.push(['TOTAL', t.gross_minor, t.fresh_minor, t.due_minor, t.refunds_minor, t.net_minor, t.receipts_n]);
     return { rep, columns, rows, dimLabel };
   }
 

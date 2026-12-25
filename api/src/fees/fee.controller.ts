@@ -24,7 +24,7 @@ export class FeeController {
   list(@CurrentScope() scope: ResolvedScope, @Query() q: any) {
     return this.svc.list(scope, {
       mode: q?.mode, enrolment_id: q?.enrolment_id ? Number(q.enrolment_id) : undefined,
-      q: q?.q, from: q?.from, to: q?.to, limit: q?.limit ? Number(q.limit) : undefined,
+      q: q?.q, from: q?.from, to: q?.to, limit: q?.limit ? Number(q.limit) : undefined, split: q?.split,
       branch_ids: many(q?.branch_ids ?? q?.branch_id), vertical_ids: many(q?.vertical_ids ?? q?.vertical_id),
       include_reversed: q?.include_reversed === '1' || q?.include_reversed === 'true',
     });

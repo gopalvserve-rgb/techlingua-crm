@@ -56,6 +56,29 @@ function dimSql(dim: Dimension, moneyAlias: string, dateCol: string): { select: 
   }
 }
 
+/**
+ * FB-2026-085 (Md Alam, 20 Dec 2026, Collection Reports) — FRESH vs DUE FEE COLLECTION.
+ *
+ * His drawing splits every collection into "Fresh Collection" and "Due Fee Collection". A receipt
+ * is saved against the ENROLMENT, never against the instalment it settled, so the split cannot be
+ * read off the row itself. Asked on 24 Dec which rule he meant; his answer on 24 Dec 23:26 UTC:
+ *
+ *   "Yes first payment (either down payment or first installment) at admission is Fresh and
+ *    everything after is 'Due Fee Collection'."
+ *
+ * So: the EARLIEST surviving receipt of an enrolment is Fresh; every later receipt on that same
+ * enrolment is Due. It needs no new column and it is right for every receipt already taken.
+ *
+ * The first receipt is found over the enrolment's WHOLE history, never inside the report window —
+ * otherwise narrowing to "this month" would re-christen that month's first receipt as Fresh. A
+ * reversed receipt carries `deleted_at`, so it is out of both the numerator and the "first"
+ * decision, exactly as it is out of every other collection figure.
+ */
+const FIRST_RECEIPT_LATERAL = `LEFT JOIN LATERAL (
+           SELECT f2.id AS first_id FROM fee_receipt f2
+            WHERE f2.enrolment_id = fr.enrolment_id AND f2.deleted_at IS NULL
+            ORDER BY f2.received_at ASC, f2.id ASC LIMIT 1) fx ON TRUE`;
+
 export interface RevenueOpts {
   from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[]; group_by?: string;
 }
@@ -94,8 +117,13 @@ export class RevenueService {
     if (dr.to) { rp.push(dr.to); rDate += ` AND fr.received_at < ($${rp.length}::date + 1)`; }
     const rd = dimSql(dim, 'fr', 'fr.received_at');
     const receipts = await this.db.query<any>(
-      `SELECT ${rd.select} AS label, COALESCE(sum(fr.amount_minor), 0) AS gross_minor, count(*) AS n
-         FROM fee_receipt fr JOIN enrolment e ON e.id = fr.enrolment_id ${rd.join}
+      `SELECT ${rd.select} AS label, COALESCE(sum(fr.amount_minor), 0) AS gross_minor, count(*) AS n,
+              COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.id = fx.first_id), 0) AS fresh_minor,
+              count(*) FILTER (WHERE fr.id = fx.first_id) AS fresh_n,
+              COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.id IS DISTINCT FROM fx.first_id), 0) AS due_minor,
+              count(*) FILTER (WHERE fr.id IS DISTINCT FROM fx.first_id) AS due_n
+         FROM fee_receipt fr JOIN enrolment e ON e.id = fr.enrolment_id
+         ${FIRST_RECEIPT_LATERAL} ${rd.join}
         WHERE fr.deleted_at IS NULL AND ${rw}${rDate}
         GROUP BY ${rd.group} ORDER BY ${rd.order}`, rp);
 
@@ -113,14 +141,20 @@ export class RevenueService {
         GROUP BY ${fd.group} ORDER BY ${fd.order}`, fp);
 
     // merge on label
-    const map = new Map<string, { label: string; gross_minor: number; refunds_minor: number; receipts_n: number; refunds_n: number }>();
+    type Row = { label: string; gross_minor: number; refunds_minor: number; receipts_n: number; refunds_n: number;
+                 fresh_minor: number; fresh_n: number; due_minor: number; due_n: number };
+    const blank = (label: string): Row => ({ label, gross_minor: 0, refunds_minor: 0, receipts_n: 0, refunds_n: 0, fresh_minor: 0, fresh_n: 0, due_minor: 0, due_n: 0 });
+    const map = new Map<string, Row>();
     for (const r of receipts) {
       const lab = this.label(dim, r.label);
-      map.set(lab, { label: lab, gross_minor: Number(r.gross_minor), refunds_minor: 0, receipts_n: Number(r.n), refunds_n: 0 });
+      map.set(lab, { ...blank(lab),
+        gross_minor: Number(r.gross_minor), receipts_n: Number(r.n),
+        fresh_minor: Number(r.fresh_minor ?? 0), fresh_n: Number(r.fresh_n ?? 0),
+        due_minor: Number(r.due_minor ?? 0), due_n: Number(r.due_n ?? 0) });
     }
     for (const r of refunds) {
       const lab = this.label(dim, r.label);
-      const cur = map.get(lab) ?? { label: lab, gross_minor: 0, refunds_minor: 0, receipts_n: 0, refunds_n: 0 };
+      const cur = map.get(lab) ?? blank(lab);
       cur.refunds_minor = Number(r.refunds_minor); cur.refunds_n = Number(r.n);
       map.set(lab, cur);
     }
@@ -128,7 +162,9 @@ export class RevenueService {
     const totals = rows.reduce((t, x) => ({
       gross_minor: t.gross_minor + x.gross_minor, refunds_minor: t.refunds_minor + x.refunds_minor,
       net_minor: t.net_minor + x.net_minor, receipts_n: t.receipts_n + x.receipts_n, refunds_n: t.refunds_n + x.refunds_n,
-    }), { gross_minor: 0, refunds_minor: 0, net_minor: 0, receipts_n: 0, refunds_n: 0 });
+      fresh_minor: t.fresh_minor + x.fresh_minor, fresh_n: t.fresh_n + x.fresh_n,
+      due_minor: t.due_minor + x.due_minor, due_n: t.due_n + x.due_n,
+    }), { gross_minor: 0, refunds_minor: 0, net_minor: 0, receipts_n: 0, refunds_n: 0, fresh_minor: 0, fresh_n: 0, due_minor: 0, due_n: 0 });
     return { view: 'collection', group_by: dim, range: { from: dr.from ?? null, to: dr.to ?? null }, totals, rows };
   }
 

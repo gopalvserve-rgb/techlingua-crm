@@ -118,7 +118,7 @@ export class FeeService {
 
   /* ------------------------------------------------------------------ reads */
 
-  async list(scope: ResolvedScope, f: { mode?: string; enrolment_id?: number; q?: string; from?: string; to?: string; limit?: number; branch_ids?: number[]; vertical_ids?: number[]; include_reversed?: boolean } = {}) {
+  async list(scope: ResolvedScope, f: { mode?: string; enrolment_id?: number; q?: string; from?: string; to?: string; limit?: number; branch_ids?: number[]; vertical_ids?: number[]; include_reversed?: boolean; split?: string } = {}) {
     const params: unknown[] = [];
     // client 4 Sep — reversed receipts stay on record; listed (marked) only when asked for.
     const where = [f.include_reversed ? `(fr.deleted_at IS NULL OR fr.reversal_status = 'reversed')` : `fr.deleted_at IS NULL`,
@@ -132,6 +132,15 @@ export class FeeService {
     if (_dr.from) { params.push(_dr.from); where.push(`fr.received_at >= $${params.length}::timestamptz`); }
     if (_dr.to) { params.push(_dr.to); where.push(`fr.received_at < ($${params.length}::date + 1)`); }
     if (f.q) { params.push(`%${f.q}%`); where.push(`(fr.receipt_no ILIKE $${params.length} OR l.full_name ILIKE $${params.length} OR sp.full_name ILIKE $${params.length} OR fr.reference ILIKE $${params.length})`); }
+    // FB-2026-085 — a Fresh / Due Fee Collection card on Collection Reports opens THIS list showing
+    // exactly the receipts behind the number. Fresh = the enrolment's earliest surviving receipt
+    // (his rule: the first payment at admission), Due = every later one. The "first" is decided
+    // over the enrolment's whole history, never inside the date window — see FIRST_RECEIPT_SQL.
+    if (f.split === 'fresh' || f.split === 'due') {
+      where.push(`fr.id ${f.split === 'fresh' ? '=' : 'IS DISTINCT FROM'} (
+        SELECT f2.id FROM fee_receipt f2 WHERE f2.enrolment_id = fr.enrolment_id AND f2.deleted_at IS NULL
+         ORDER BY f2.received_at ASC, f2.id ASC LIMIT 1)`);
+    }
     params.push(Math.min(Number(f.limit ?? 200), 500));
 
     return this.db.query<any>(

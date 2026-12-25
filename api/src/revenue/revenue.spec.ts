@@ -15,7 +15,9 @@ function seqDb(sequences: any[][], one?: (sql: string) => any) {
 describe('REVENUE — collection is NET of approved refunds', () => {
   it('nets refunds against receipts per group and in the totals', async () => {
     const db = seqDb([
-      [{ label: 'Main', gross_minor: '1000000', n: '3' }],   // receipts
+      // the receipts query returns the FB-2026-085 split columns too — a fixture that omits them
+      // would let a NaN through unnoticed (PLAYBOOK, 24 Dec).
+      [{ label: 'Main', gross_minor: '1000000', n: '3', fresh_minor: '600000', fresh_n: '1', due_minor: '400000', due_n: '2' }],   // receipts
       [{ label: 'Main', refunds_minor: '400000', n: '1' }],  // refunds
     ]);
     const svc = new RevenueService(db, resolver);
