@@ -359,6 +359,39 @@ export class PdfPage {
     return cy;
   }
 
+  /**
+   * Break a string into the lines that fit `width`, at most `maxLines` of them — the last line
+   * is clipped with an ellipsis if there is still text left over.
+   *
+   * FB-2026-089(a) (client, 24 Dec 2026): a table cell could only ever be `clip`ped, so the two
+   * level lines on a fee invoice both came out "Japanese Language - Japanese ..." and could not
+   * be told apart. "So here, you wrap the text. In that field, after wrapping, the text should
+   * be written properly." A word longer than the column (no space to break at) is clipped rather
+   * than dropped, so the cell can never come back empty.
+   */
+  static wrap(s: string, width: number, size: number, maxLines = 3, font: FontName = 'Helvetica'): string[] {
+    const t = toWinAnsi(s).trim();
+    if (!t) return [''];
+    if (maxLines <= 1 || textWidth(t, size, font) <= width) return [PdfPage.clip(t, width, size, font)];
+    const words = t.split(/\s+/);
+    const lines: string[] = [];
+    let line = '';
+    for (let i = 0; i < words.length; i++) {
+      const next = line ? `${line} ${words[i]}` : words[i];
+      if (textWidth(next, size, font) <= width) { line = next; continue; }
+      if (!line) { lines.push(PdfPage.clip(words[i], width, size, font)); }   // one unbreakable word
+      else { lines.push(line); i--; }                                         // retry this word on the next line
+      line = '';
+      if (lines.length === maxLines - 1) {                                    // last line: take the rest
+        const rest = words.slice(i + 1).join(' ');
+        if (rest) lines.push(PdfPage.clip(rest, width, size, font));
+        return lines;
+      }
+    }
+    if (line) lines.push(line);
+    return lines.length ? lines : [''];
+  }
+
   /** Truncate with an ellipsis so a long course name cannot overrun its column. */
   static clip(s: string, width: number, size: number, font: FontName = 'Helvetica'): string {
     const t = toWinAnsi(s);

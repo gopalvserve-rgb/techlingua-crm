@@ -351,14 +351,52 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
         rate_minor: null, discount_minor: 0, taxable_minor: null, gst_pct: null, cgst_minor: null, sgst_minor: null, igst_minor: null,
         total_minor: x.amount ? Math.round(Number(x.amount) * 100) : null,
       }))];
+      /**
+       * FB-2026-089(a) (client, 24 Dec 2026, with the invoice marked in yellow highlighter) —
+       * "there is a fee description field in which the course name and course label comes …
+       * there is a Japanese language, then Japanese, there is its label name, it is NOT BEING
+       * PRINTED there because it is going out of the box. So here, you WRAP THE TEXT. In that
+       * field, after wrapping, the text should be written properly. Otherwise, you don't know
+       * what is written ahead."
+       *
+       * He is right, and it is the FB-2026-081(b) ship of 24 Dec that exposed it: that build
+       * prints ONE LINE PER COURSE LEVEL, so the description went from "Japanese Language" to
+       * "Japanese Language - Japanese N5". The description column is 26 units of a shared width
+       * and every cell was `clip`ped, so BOTH level rows printed the identical
+       * "Japanese Language - Japanese ..." and the whole point of the per-level table was lost.
+       *
+       * The Fee Description now wraps over up to DESC_LINES lines and the row grows to fit the
+       * tallest cell on it. Only this column wraps: the money columns are single values that
+       * already fit, and wrapping a number would read as two numbers.
+       */
+      const WRAP_LINES = 3;
+      // The two free-text name columns. The money, qty, HSN and rate columns are single values
+      // that already fit, and wrapping a number would read as two numbers. Course / Program is
+      // in because it is the same defect one column over — it was printing "Japanese Langua...".
+      const WRAP_COLS = new Set(['description', 'course']);
+      const lineH = fs * 1.15;
+      const linesOf = (it: any, g: { key: string; w: number }): string[] => {
+        const w = g.w - PADX * 2;
+        return WRAP_COLS.has(g.key) && w > 0
+          ? PdfPage.wrap(cell(it, g.key), w, fs, WRAP_LINES)
+          : [PdfPage.clip(cell(it, g.key), w, fs)];
+      };
+      let tableTop = y;
       rows.forEach((it, i) => {
-        if (y + rowH > PH - M - FOOT) { newPage(); head(); }
-        if (cfg.design.striped && i % 2 === 1) p.rect(M, y, W, rowH, rgb('#f7f7fb'));
-        for (const g of geo) p.text(PdfPage.clip(cell(it, g.key), g.w - PADX * 2, fs), g.x + PADX, y + rowH / 2 + fs / 2.8, { size: fs, color: INK, align: g.align, width: g.w - PADX * 2 });
-        y += rowH;
+        const cells = geo.map((g) => ({ g, lines: linesOf(it, g) }));
+        const h = Math.max(rowH, Math.max(...cells.map((c) => c.lines.length)) * lineH + (rowH - fs));
+        if (y + h > PH - M - FOOT) { newPage(); head(); tableTop = y; }   // rules restart under the new header
+        if (cfg.design.striped && i % 2 === 1) p.rect(M, y, W, h, rgb('#f7f7fb'));
+        for (const { g, lines } of cells) {
+          // a one-line cell stays vertically centred, exactly as before; a wrapped block is
+          // centred as a block so the row still reads straight across
+          let ly = y + h / 2 - ((lines.length - 1) * lineH) / 2 + fs / 2.8;
+          for (const ln of lines) { p.text(ln, g.x + PADX, ly, { size: fs, color: INK, align: g.align, width: g.w - PADX * 2 }); ly += lineH; }
+        }
+        y += h;
         if (cfg.design.borders) p.line(M, y, PW - M, y, { color: RULE, width: 0.4 });
       });
-      if (cfg.design.borders) { for (const g of geo.slice(1)) p.line(g.x, y - rowH * rows.length, g.x, y, { color: RULE, width: 0.3 }); }
+      if (cfg.design.borders) { for (const g of geo.slice(1)) p.line(g.x, tableTop, g.x, y, { color: RULE, width: 0.3 }); }
       y += gap;
     },
     summary: () => {
