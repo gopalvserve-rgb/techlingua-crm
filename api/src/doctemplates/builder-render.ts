@@ -250,11 +250,33 @@ function renderSheet(cfg: DocConfig, data: DocData): PdfPage[] {
     fitted(p, stamp, sx, y - 6, stampW, stampH, al);
     stampBottom = y - 6 + stampH;
   }
+  /**
+   * FB-2026-088(c) (client, 24 Dec 2026, Template Setup) — "there is a QR code and a bar code …
+   * If someone clicks on it, THIS URL SHOULD BE GENERATED. THIS URL SHOULD BE SEEN THERE. Only
+   * then it will be able to verify the originality. How to verify this QR code? … the bar code
+   * means that the DOCUMENT ID NUMBER WILL BE SHOWN if it is done. So you fix these two."
+   *
+   * TWO HALVES, AND ONLY ONE WAS MISSING.
+   *  · The BARCODE already prints its number: `drawBarcode` captions the bars with the document
+   *    id (code 39, uppercased) and always has. Nothing to build — it is answered, not fixed.
+   *  · The QR did NOT. It was drawn with the caption "Scan to verify" over an address nobody
+   *    could see, so there was no way to check where it points or to verify a receipt without a
+   *    phone. The verification address now prints in words under the band.
+   * Nothing about either code itself changes.
+   */
   if (qrSize) {
     drawQr(p, data.verify_url as string, M + W - qrSize, y - 4, qrSize);
     p.text('Scan to verify', M + W - qrSize, y + qrSize + 4, { size: 6.5, color: MUTED, align: 'center', width: qrSize });
   }
   y = Math.max(ruleY + 40, stampBottom + 8);
+  if (qrSize) {
+    // the address the QR carries, in words, under the whole band — a QR is not a receipt a
+    // person can check, and he cannot verify originality against something he cannot read
+    ensure(lead);
+    p.text(PdfPage.clip(`Verify this document at: ${data.verify_url}`, W, fs - 1.5), M, y, { size: fs - 1.5, color: MUTED });
+    y += lead;
+  }
+  // drawBarcode already prints the document id under the bars — see the note above
   if (cfg.footer.show_barcode && data.barcode) { ensure(40); drawBarcode(p, data.barcode, M, y, 180, 26); y += 40; }
   if (cfg.footer.disclaimer) { ensure(lead); y = p.paragraph(cfg.footer.disclaimer, M, y, W, { size: fs - 1.5, color: MUTED }); }
   // footer line on every page

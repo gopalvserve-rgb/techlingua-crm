@@ -41,9 +41,13 @@ export const DOC_TYPES: DocTypeDef[] = [
     title: 'FEE RECEIPT',
     groups: [
       { key: 'receipt', title: 'Receipt', fields: [f('receipt_no', 'Receipt No.'), f('receipt_date', 'Date'), f('transaction_id', 'Transaction ID')] },
+      // FB-2026-088 — Email and Course Level added. "This is not an email id option, this is a
+      // mobile, so the email id is shown here — only then did I come to know which email id I am
+      // sending it to" · "the course badge is vertical, so I will also give the course level
+      // here. We also need the level in the receipt."
       { key: 'student', title: 'Student', fields: [f('student_name', 'Name'), f('student_id', 'Student ID'), f('roll_no', 'Roll No.'),
-        f('enrollment_no', 'Enrolment No.'), f('student_mobile', 'Mobile')] },
-      { key: 'course', title: 'Course', fields: [f('course_name', 'Course'), f('batch_name', 'Batch'), f('vertical_name', 'Vertical')] },
+        f('enrollment_no', 'Enrolment No.'), f('student_mobile', 'Mobile'), f('student_email', 'Email')] },
+      { key: 'course', title: 'Course', fields: [f('course_name', 'Course'), f('course_level', 'Course Level'), f('batch_name', 'Batch'), f('vertical_name', 'Vertical')] },
       { key: 'payment', title: 'Payment', fields: [f('amount_received', 'Amount received'), f('amount_words', 'In words'), f('payment_mode', 'Payment mode')] },
       { key: 'balance', title: 'Balance', fields: [f('total_fee', 'Total fee'), f('paid_till_date', 'Paid till date'), f('outstanding', 'Outstanding')] },
       { key: 'footer', title: 'Received', fields: [f('received_by', 'Received by')] },

@@ -62,6 +62,13 @@ export async function loadDocData(db: Db, type: DocType, refId: number): Promise
         `SELECT fr.*, e.enrolment_no, e.net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor, e.course_id, e.batch_id, e.student_profile_id,
                 COALESCE(l.full_name, sp.full_name) AS student_name, COALESCE(l.phone, sp.phone) AS student_phone,
                 sp.customer_no, c.name AS course_name, bt.name AS batch_name, u.name AS received_by_name,
+                -- FB-2026-088 — the receipt showed the mobile but no email ("only then did I come
+                -- to know which email id I am sending it to") and the course but no level ("the
+                -- course badge is vertical, so I will also give the course level here. We also
+                -- need the level in the receipt"). Same two sources the fee invoice already uses.
+                COALESCE(NULLIF(l.email, ''), sp.email) AS student_email,
+                (SELECT string_agg(COALESCE(NULLIF(el.label, ''), el.code), ', ' ORDER BY el.ordering, el.id)
+                   FROM enrolment_level el WHERE el.enrolment_id = e.id) AS level_name,
                 (SELECT svi.student_vertical_no FROM student_vertical_id svi WHERE svi.student_id = e.student_profile_id AND svi.vertical_id = fr.vertical_id LIMIT 1) AS roll_no,
                 (SELECT gi.invoice_no FROM gst_invoice gi WHERE gi.enrolment_id = e.id AND gi.deleted_at IS NULL AND gi.invoice_no IS NOT NULL ORDER BY gi.id DESC LIMIT 1) AS invoice_no
            FROM fee_receipt fr JOIN enrolment e ON e.id = fr.enrolment_id
@@ -81,7 +88,8 @@ export async function loadDocData(db: Db, type: DocType, refId: number): Promise
       const data = base({
         ...inst, receipt_no: s(r.receipt_no), receipt_date: d(r.received_at), transaction_id: s(r.reference),
         student_name: s(r.student_name), student_id: s(r.customer_no), roll_no: s(r.roll_no), enrollment_no: s(r.enrolment_no),
-        student_mobile: s(r.student_phone), course_name: s(r.course_name), batch_name: s(r.batch_name),
+        student_mobile: s(r.student_phone), student_email: s(r.student_email),
+        course_name: s(r.course_name), course_level: s(r.level_name), batch_name: s(r.batch_name),
         amount_received: rs(r.amount_minor), amount_words: amountInWordsINR(Number(r.amount_minor)), payment_mode: MODE[r.mode] ?? s(r.mode),
         total_fee: rs(total), paid_till_date: rs(paid?.p), outstanding: rs(Math.max(0, total - Number(paid?.p ?? 0))),
         received_by: s(r.received_by_name),
@@ -245,7 +253,10 @@ export function sampleDocData(type: DocType): DocData {
     institute_name: 'British College of Language', branch_name: 'Vikaspuri', vertical_name: 'BCL', institute_address: 'A-11, 2nd Floor, Vikaspuri, New Delhi 110018',
     institute_phone: '+91 98100 00000', institute_email: 'info@example.com', institute_gstin: '07AAAAA0000A1Z5',
     receipt_no: 'RCPT-2026-0142', receipt_date: '19 Nov 2026', transaction_id: 'UPI 4512 7788 1203', student_name: 'Riya Sharma', student_id: 'STU-000231',
-    roll_no: 'BCL-2026-118', enrollment_no: 'ENR-2026-0098', student_mobile: '+91 98112 34567', course_name: 'German A1', batch_name: 'GER-A1-Weekend-Nov',
+    roll_no: 'BCL-2026-118', enrollment_no: 'ENR-2026-0098', student_mobile: '+91 98112 34567',
+    // FB-2026-088 — Course Level is on the Fee Receipt now, so the preview shows it
+    // (student_email is already in this sample, further down, for the admission form)
+    course_name: 'German A1', course_level: 'A1, A2', batch_name: 'GER-A1-Weekend-Nov',
     amount_received: 'Rs. 12,000.00', amount_words: 'Rupees Twelve Thousand Only', payment_mode: 'UPI', total_fee: 'Rs. 36,000.00', paid_till_date: 'Rs. 24,000.00',
     outstanding: 'Rs. 12,000.00', received_by: 'Asha Rao', quote_no: 'QT-2026-0051', quote_date: '19 Nov 2026', valid_until: '04 Dec 2026', quote_status: 'sent',
     payment_terms: 'Instalments', customer_name: 'Riya Sharma', customer_mobile: '+91 98112 34567', customer_email: 'riya@example.com', sales_rep: 'Asha Rao',
