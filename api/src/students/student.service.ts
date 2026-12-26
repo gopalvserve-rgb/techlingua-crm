@@ -1871,6 +1871,62 @@ export class StudentService {
     return { id };
   }
 
+  /**
+   * FB-2026-091 (Md Alam, 26 Dec 2026, Student Management): "we have already deleted this
+   * enrollment from here … student management is showing here, Suhana Kumari. If we delete it
+   * from here, delete — this is not being deleted. This is not being highlighted. There is some
+   * error. Cannot GET /api/students/45/impact."
+   *
+   * He is reading the error correctly. Every list that deletes a row opens the shared Delete
+   * modal, which fetches `GET /<entity>/:id/impact` FIRST and keeps its Delete button disabled
+   * until that report arrives (`disabled={… || !report}`). Students had `DELETE /students/:id`
+   * and `POST /students/bulk-delete/impact`, but never the single-row `/impact` — so the modal
+   * 404'd, the button stayed grey, and no student could be deleted from the screen at all.
+   *
+   * This returns the association hierarchy in the same shape as the central soft-delete registry
+   * (ImpactReport), so the modal renders it with no change. Nothing is written, and deleting a
+   * student still marks ONLY the student row — the counts below are what stays behind, which is
+   * exactly what the modal tells the user.
+   */
+  async deleteImpact(id: number, scope: ResolvedScope) {
+    const s = await this.get(id, scope);
+    const SAMPLE = 5;
+    /** key, label, FROM … WHERE (…$1…), display-name expression */
+    const deps: Array<[string, string, string, string, string]> = [
+      ['enrolments', 'Enrolments', 'enrolment d', 'd.student_profile_id = $1::bigint AND d.deleted_at IS NULL',
+        "COALESCE(d.enrolment_no, 'Enrolment #' || d.id)"],
+      ['invoices', 'Fee invoices', 'gst_invoice d', "d.student_id = $1::bigint AND d.deleted_at IS NULL AND d.status <> 'cancelled'",
+        "COALESCE(d.invoice_no, 'Draft #' || d.id)"],
+      ['receipts', 'Fee receipts', 'fee_receipt d JOIN enrolment e ON e.id = d.enrolment_id',
+        'e.student_profile_id = $1::bigint AND d.deleted_at IS NULL', 'd.receipt_no'],
+      ['documents', 'Documents', 'student_document d', 'd.student_id = $1::bigint AND d.deleted_at IS NULL', 'd.doc_type'],
+      ['attendance', 'Attendance records', 'attendance d', 'd.student_id = $1::bigint', "to_char(d.created_at, 'DD Mon YYYY')"],
+    ];
+    const impact: Array<{ key: string; label: string; count: number; sample: string[] }> = [];
+    for (const [key, label, from, where, nameExpr] of deps) {
+      try {
+        const r = await this.db.one<any>(`SELECT count(*) AS n FROM ${from} WHERE ${where}`, [id]);
+        const count = Number(r?.n ?? 0);
+        const sample = count
+          ? (await this.db.query<any>(
+            `SELECT ${nameExpr} AS name FROM ${from} WHERE ${where} ORDER BY d.id DESC LIMIT ${SAMPLE}`, [id],
+          )).map((x) => String(x.name ?? '')).filter(Boolean)
+          : [];
+        impact.push({ key, label, count, sample });
+      } catch {
+        // a dependent table this deployment does not carry must never block the delete dialog
+        impact.push({ key, label, count: 0, sample: [] });
+      }
+    }
+    return {
+      entity: 'student', label: 'Student', id: Number(s.id),
+      name: String(s.full_name ?? s.name ?? `Student #${id}`),
+      deleted: s.deleted_at != null,
+      total_associations: impact.reduce((t, e) => t + e.count, 0),
+      impact,
+    };
+  }
+
   async remove(id: number, me: { id: number }, scope: ResolvedScope) {
     await this.get(id, scope);
     await this.db.query(

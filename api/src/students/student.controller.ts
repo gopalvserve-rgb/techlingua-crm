@@ -376,6 +376,17 @@ export class StudentController {
     return this.svc.update(id, dto, me, scope);
   }
 
+  /**
+   * FB-2026-091 — what deleting this student leaves behind. The shared Delete modal fetches this
+   * before it will enable its Delete button; without it the screen 404'd and nothing could be
+   * deleted. Read-only.
+   */
+  @Get(':id/impact')
+  @RequirePermission('student.delete')
+  deleteImpact(@Param('id', ParseIntPipe) id: number, @CurrentScope() scope: ResolvedScope) {
+    return this.svc.deleteImpact(id, scope);
+  }
+
   @Delete(':id')
   @RequirePermission('student.delete')
   remove(@Param('id', ParseIntPipe) id: number, @CurrentUser() me: Me, @CurrentScope() scope: ResolvedScope) {
