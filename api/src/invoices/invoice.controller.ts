@@ -71,6 +71,17 @@ export class InvoiceController {
     return this.svc.create(dto, me, scope);
   }
 
+  /**
+   * FB-2026-089(b) — what Create Invoice is ABOUT to produce, so the window can show it before
+   * anything is written: the lines, the totals and the template's Additional Details fields.
+   * Writes nothing; a POST only because it takes the same body as /generate.
+   */
+  @Post('generate/preview')
+  @RequirePermission('invoice.create')
+  generatePreview(@Body() dto: any, @CurrentScope() scope: ResolvedScope) {
+    return this.svc.generatePreview(dto, scope);
+  }
+
   @Post('generate')
   @RequirePermission('invoice.create')
   generate(@Body() dto: any, @CurrentUser() me: Me, @CurrentScope() scope: ResolvedScope) {

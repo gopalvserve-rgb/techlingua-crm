@@ -255,7 +255,151 @@ export function enrolmentCsvRow(e: any) {
 
 /* --------------------------------------------------------------- row actions */
 
-type Open = null | 'view' | 'ledger' | 'installments' | 'collect' | 'audit' | 'feesetup' | 'delete';
+type Open = null | 'view' | 'ledger' | 'installments' | 'collect' | 'audit' | 'feesetup' | 'delete' | 'createinvoice';
+
+/**
+ * FB-2026-089 (b) (Md Alam, 25 Dec 2026) — THE CREATE INVOICE WINDOW.
+ *
+ *   "Clicking on a create invoice, without any window or pop-up opening in the backend, it
+ *    automatically creates invoices in its backend … which is a bit odd. Suppose we have given
+ *    an additional field in invoices. At the time of creation, we have to put something in that
+ *    additional field … where will we put the custom field? We are not able to put it. If we
+ *    click here, then the window will be opened properly. We will see everything up to this
+ *    window. Then what will be the additional field? It will be editable here … after that,
+ *    below invoices, make a place in the right bottom, where the issue or the option of the
+ *    submit is. So submit it. So this invoice has been generated."
+ *
+ * Asked whether it should open every time or only when the template has an additional field
+ * switched on, he answered on 25 Dec: **"yes everytime wheather there is nothing to type."**
+ * So it always opens, and it says so plainly when there is nothing to fill in.
+ *
+ * Nothing is written until Submit. The preview is built by the server from the SAME enrolment
+ * context and the same line builder the real create uses, so what is on screen is what will be
+ * issued. The Submit button is bottom-right, where he asked for it.
+ *
+ * This component is used by every screen that raises an invoice from an enrolment — Admissions
+ * & Enrolment, Sale Closure and Fee Management all render EnrolmentActions — which is the three
+ * places he named ("it is in the admission enrollment … it is in the sales closure … from where
+ * this invoice comes").
+ */
+export function CreateInvoiceModal({ enrolmentId, onClose, onCreated }: {
+  enrolmentId: number; onClose: () => void; onCreated: () => void;
+}) {
+  const [prev, setPrev] = useState<any | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    api.post<any>('/invoices/generate/preview', { enrolment_id: enrolmentId })
+      .then((p) => {
+        if (!live) return;
+        setPrev(p);
+        const seed: Record<string, string> = {};
+        for (const f of (p?.custom_fields ?? [])) seed[f.label] = String(f.value ?? '');
+        setVals(seed);
+      })
+      .catch((e) => live && setErr((e as Error).message));
+    return () => { live = false; };
+  }, [enrolmentId]);
+
+  const submit = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const res = await api.post<any>('/invoices/generate', {
+        enrolment_id: enrolmentId,
+        custom_values: Object.entries(vals).map(([label, value]) => ({ label, value })),
+      });
+      toast(res?.existing ? `Invoice ${res.invoice_no ?? ''} already exists.`
+        : res?.issued ? `Invoice ${res.invoice_no} created.`
+          : 'Draft invoice created — set the vertical GSTIN to issue it.');
+      onCreated(); onClose();
+    } catch (e) { setErr((e as Error).message); setBusy(false); }
+  };
+
+  const fields: Array<{ label: string; value: string }> = prev?.custom_fields ?? [];
+  const items: any[] = prev?.items ?? [];
+  const t = prev?.totals;
+
+  return (
+    <div className="add-scrim">
+      <div className="add-modal" style={{ maxWidth: 680 }}>
+        <div className="ah"><h3><Ic k="doc" />Create Invoice</h3>
+          <button className="ax" onClick={onClose} aria-label="Close"><Ic k="x" /></button></div>
+        <div className="abody">
+          {err ? <div className="notice err"><Ic k="bolt" /><div>{err}</div></div> : null}
+          {!prev && !err ? <div className="empty-note">Working out what this invoice will say…</div> : null}
+
+          {prev?.existing ? (
+            <div className="notice" data-testid="ci-existing"><Ic k="doc" /><div>
+              This enrolment already has invoice <b>{prev.invoice_no || 'a draft'}</b> ({prev.status}).
+              Submitting will open that invoice rather than raise a second one — use View Invoice
+              in the same menu to see it.
+            </div></div>
+          ) : null}
+
+          {prev && !prev.existing ? (
+            <>
+              <div className="kv-grid">
+                <div><span className="kl">Billed to</span><span className="kvv" data-testid="ci-buyer">{prev.buyer_name || '—'}</span></div>
+                <div><span className="kl">Raised by</span><span className="kvv">{prev.seller_legal_name || '—'}</span></div>
+                <div><span className="kl">GSTIN</span><span className="kvv">{prev.seller_gstin || 'Not set — this will be a draft'}</span></div>
+                <div><span className="kl">Tax</span><span className="kvv">{prev.gst_enabled ? (prev.supply_type === 'inter' ? 'IGST (inter-state)' : 'CGST + SGST') : 'This vertical does not charge GST'}</span></div>
+              </div>
+              <div className="fhint" style={{ marginTop: 10, marginBottom: 4 }}>What will be invoiced</div>
+              <table className="mini-table" data-testid="ci-lines">
+                <thead><tr><th>Description</th><th style={{ textAlign: 'right' }}>Fee</th><th style={{ textAlign: 'right' }}>Discount</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                <tbody>
+                  {items.map((i, n) => (
+                    <tr key={n}>
+                      <td>{i.description}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{fmtINR(i.rate_minor)}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{i.discount_minor ? fmtINR(i.discount_minor) : '—'}</td>
+                      <td className="mono" style={{ textAlign: 'right' }}>{fmtINR(i.taxable_minor)}</td>
+                    </tr>
+                  ))}
+                  {t ? (
+                    <tr><td colSpan={3}><b>Grand total</b></td>
+                      <td className="mono" style={{ textAlign: 'right' }} data-testid="ci-total"><b>{fmtINR(t.total_minor)}</b></td></tr>
+                  ) : null}
+                </tbody>
+              </table>
+
+              {/* "Then what will be the additional field? It will be editable here." */}
+              <div className="fhint" style={{ marginTop: 14, marginBottom: 4 }}>Additional details</div>
+              {fields.length ? (
+                <div className="frm">
+                  {fields.map((f) => (
+                    <div className="fld span2" key={f.label}>
+                      <label htmlFor={`ci-cf-${f.label}`}>{f.label}</label>
+                      <input id={`ci-cf-${f.label}`} className="ainp" maxLength={300}
+                        data-testid={`ci-cf-${f.label}`}
+                        value={vals[f.label] ?? ''}
+                        onChange={(ev) => setVals((v) => ({ ...v, [f.label]: ev.target.value }))} />
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="empty-note" data-testid="ci-nofields">
+                  This invoice design has no additional fields to fill in. Add them in
+                  Administration › Fee Invoice Builder › Additional details, and they will appear here.
+                </div>
+              )}
+            </>
+          ) : null}
+        </div>
+        {/* "below invoices, make a place in the right bottom, where the issue or the option of
+            the submit is. So submit it." */}
+        <div className="af">
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" data-testid="ci-submit" disabled={busy || !prev}
+            onClick={() => void submit()}><Ic k="check" />{busy ? 'Submitting…' : 'Submit & issue invoice'}</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** The primary button + ⋮ menu for one enrolment row. Owns its modals. */
 export function EnrolmentActions({ e, onChanged, onDetails, extra }: {
@@ -279,13 +423,8 @@ export function EnrolmentActions({ e, onChanged, onDetails, extra }: {
       setPlanId(Number(p.id)); setOpen('installments');
     } catch (err) { toast((err as Error).message, true); }
   };
-  const invoice = async (mode: 'create' | 'view' | 'download') => {
+  const invoice = async (mode: 'view' | 'download') => {
     try {
-      if (mode === 'create') {
-        const res = await api.post<any>('/invoices/generate', { enrolment_id: eid });
-        toast(res?.existing ? `Invoice ${res.invoice_no ?? ''} already exists.` : res?.issued ? `Invoice ${res.invoice_no} created.` : 'Draft invoice created — set the vertical GSTIN to issue it.');
-        onChanged(); return;
-      }
       const invs = await api.get<any[]>(`/invoices?enrolment_id=${eid}`);
       const inv = (invs ?? []).find((i) => i.status !== 'cancelled');
       if (!inv) { toast('No invoice yet — use Create Invoice first.', true); return; }
@@ -322,7 +461,9 @@ export function EnrolmentActions({ e, onChanged, onDetails, extra }: {
     can('payment_plan.create') && e.status !== 'cancelled' && e.status !== 'rejected'
       && { label: 'Fee setup (instalment plan)', icon: 'cfg', onClick: () => setOpen('feesetup') },
     'divider',
-    can('invoice.create') && { label: 'Create Invoice', icon: 'plus', onClick: () => void invoice('create') },
+    // FB-2026-089(b) — this opens the Create Invoice window EVERY time ("yes everytime whether
+    // there is nothing to type"); nothing is written until Submit in that window.
+    can('invoice.create') && { label: 'Create Invoice', icon: 'plus', onClick: () => setOpen('createinvoice') },
     can('invoice.read') && { label: 'View Invoice', icon: 'doc', onClick: () => void invoice('view') },
     can('invoice.read') && { label: 'Download Invoice', icon: 'download', onClick: () => void invoice('download') },
     { label: 'Generate Receipt', icon: 'print', onClick: () => void receipt() },
@@ -348,6 +489,8 @@ export function EnrolmentActions({ e, onChanged, onDetails, extra }: {
       {open === 'audit' && <AuditHistoryModal enrolment={e} onClose={() => setOpen(null)} />}
       {open === 'feesetup' && <EnrolmentFeeSetupModal enrolmentId={eid} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); onChanged(); }} />}
       {open === 'delete' && <DeleteEnrolmentModal enrolment={e} onClose={() => setOpen(null)} onDone={() => { setOpen(null); onChanged(); }} />}
+      {/* FB-2026-089(b) — Create Invoice opens this window instead of creating silently. */}
+      {open === 'createinvoice' && <CreateInvoiceModal enrolmentId={eid} onClose={() => setOpen(null)} onCreated={onChanged} />}
     </span>
   );
 }

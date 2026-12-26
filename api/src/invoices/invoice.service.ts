@@ -14,6 +14,7 @@ import { DocTemplateService } from '../doctemplates/doc-template.service';
 import { assertDateRange } from '../common/date.util';
 import { NotificationEventService } from '../notificationevents/notification-event.service';
 import { PdfAssetService } from '../storage/pdf-asset.service';
+import { customFieldPrompts, sanitizeCustomValues, withCustomValues } from '../invoicetemplates/template-config';
 
 /**
  * GST TAX INVOICES — Finance & Collections › Invoices (Phase 3 Batch 1).
@@ -342,7 +343,10 @@ export class InvoiceService {
     lh.tpl = this.docTemplates ? await this.docTemplates.overridesFor('fee_invoice') : null;
     // client 5 Nov 2026: an invoice renders with the template VERSION it was issued with (a draft
     // previews the current default); one issued before templates existed keeps the built-in layout.
-    const tpl = this.invoiceTemplates ? await this.invoiceTemplates.configForInvoice(gi) : null;
+    const base = this.invoiceTemplates ? await this.invoiceTemplates.configForInvoice(gi) : null;
+    // FB-2026-089(b) — whatever was typed into the Create Invoice window for THIS invoice prints
+    // in place of the template's fixed Additional Details values. No values → the template's own.
+    const tpl = base ? withCustomValues(base, gi.custom_values ?? null) : null;
     const out = {
       buffer: tpl ? this.invoiceTemplates!.render(tpl, await this.invoiceTemplates!.invoiceData(gi)) : invoicePdf(gi as any, lh),
       filename: `${String(gi.invoice_no || 'invoice-draft').replace(/[^A-Za-z0-9._-]/g, '_')}.pdf`,
@@ -408,6 +412,18 @@ export class InvoiceService {
     const totals = computeGstTotals(items.map((i) => i.computed));
     const words = amountInWordsINR(totals.total_minor);
 
+    /**
+     * FB-2026-089(b) — the Additional Details values typed in the Create Invoice window. Cleaned
+     * against the template this invoice will resolve to, so only labels that template actually
+     * defines are stored; nothing usable typed → NULL, and the template's own values print.
+     */
+    let customValues: Record<string, string> | null = null;
+    if (dto?.custom_values && this.invoiceTemplates) {
+      const tplNow = await this.invoiceTemplates.versionForScope(
+        ctx.branch_id != null ? Number(ctx.branch_id) : null, ctx.vertical_id != null ? Number(ctx.vertical_id) : null);
+      customValues = sanitizeCustomValues(tplNow?.config ?? null, dto.custom_values);
+    }
+
     return this.db.tx(async (c) => {
       const r = await c.query<{ id: string }>(
         `INSERT INTO gst_invoice (
@@ -416,11 +432,13 @@ export class InvoiceService {
             seller_legal_name, seller_gstin, seller_pan, seller_address, seller_state_id, seller_state_name, seller_state_code,
             buyer_name, buyer_gstin, buyer_address, buyer_email, buyer_phone, pos_state_id, pos_state_name, pos_state_code,
             supply_type, taxable_minor, discount_minor, cgst_minor, sgst_minor, igst_minor,
-            round_off_minor, total_minor, amount_in_words, notes, terms, created_by)
+            round_off_minor, total_minor, amount_in_words, notes, terms, created_by,
+            custom_values)
          VALUES ($1,'draft',$2,$3,$4,$5, $6,$7,$8,$9,$10,$11,
                  $12,$13,$14,$15,$16,$17,$18,
                  $19,$20,$21,$22,$23,$24,$25,$26,
-                 $27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38)
+                 $27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,
+                 $39::jsonb)
          RETURNING id`,
         [orgId, ctx.enrolment_id ?? null, ctx.quotation_id ?? null, ctx.lead_id ?? null, ctx.student_id ?? null,
           ctx.branch_id, ctx.vertical_id, ctx.pipeline_id ?? null, ctx.campaign_id ?? null, ctx.counsellor_id ?? me.id, ctx.team_id ?? null,
@@ -428,7 +446,8 @@ export class InvoiceService {
           ctx.seller_address ?? null, ctx.seller_state_id ?? null, seller.name ?? null, seller.code ?? null,
           buyer.name, buyer.gstin, buyer.address, buyer.email, buyer.phone, posStateId, pos.name ?? null, pos.code ?? null,
           supply, totals.taxable_minor, totals.discount_minor, totals.cgst_minor, totals.sgst_minor, totals.igst_minor,
-          totals.round_off_minor, totals.total_minor, words, dto?.notes ?? null, dto?.terms ?? null, me.id],
+          totals.round_off_minor, totals.total_minor, words, dto?.notes ?? null, dto?.terms ?? null, me.id,
+          customValues ? JSON.stringify(customValues) : null],
       );
       const invId = Number(r.rows[0].id);
       await this.insertItems(c, invId, items);
@@ -484,6 +503,79 @@ export class InvoiceService {
    * cleanly (e.g. the vertical has no GSTIN yet on UAT) — the draft is kept and the reason
    * returned, so the caller degrades to "draft created, set GSTIN to issue" rather than 500.
    */
+  /**
+   * FB-2026-089 (b) — WHAT "Create Invoice" IS ABOUT TO DO, without doing any of it.
+   *
+   *   "Clicking on a create invoice, without any window or pop-up opening in the backend, it
+   *    automatically creates invoices in its backend … which is a bit odd … if we click here,
+   *    then the window will be opened properly. We will see everything up to this window. Then
+   *    what will be the additional field? It will be editable here."
+   *
+   * Read-only: the same enrolment context and the same line builder a real create would use, so
+   * what the window shows is what will be issued — plus the Additional Details fields of the
+   * template this enrolment's branch + vertical resolves to, for him to type into. An enrolment
+   * that already has an invoice says so, and the window offers to open it instead.
+   */
+  async generatePreview(dto: any, scope: ResolvedScope) {
+    const enrolmentId = await this.enrolmentIdFor(dto);
+    const existing = await this.db.one<any>(
+      `SELECT gi.id FROM gst_invoice gi
+        WHERE gi.enrolment_id = $1::bigint AND gi.deleted_at IS NULL AND gi.status <> 'cancelled'
+        ORDER BY gi.id DESC LIMIT 1`,
+      [enrolmentId],
+    );
+    if (existing) {
+      const gi = await this.get(Number(existing.id), scope);
+      return {
+        existing: true, id: gi.id, invoice_no: gi.invoice_no ?? null, status: gi.status,
+        enrolment_id: enrolmentId, enrolment_no: gi.enrolment_no ?? null,
+        buyer_name: gi.buyer_name, items: [], totals: null, custom_fields: [],
+      };
+    }
+    const ctx = await this.enrolmentContext(enrolmentId, scope);
+    const gstPolicy = { enabled: ctx.seller_gst_enabled !== false, pct: Number(ctx.seller_gst_pct ?? 18) };
+    const supply = supplyTypeFor(ctx.seller_state_id, ctx.buyer_state_id ?? ctx.seller_state_id ?? null);
+    const items = this.normaliseItems(ctx.defaultItems, supply, gstPolicy);
+    const totals = computeGstTotals(items.map((i) => i.computed));
+    const tpl = this.invoiceTemplates
+      ? await this.invoiceTemplates.versionForScope(
+        ctx.branch_id != null ? Number(ctx.branch_id) : null, ctx.vertical_id != null ? Number(ctx.vertical_id) : null)
+      : null;
+    return {
+      existing: false, id: null, invoice_no: null, status: 'new',
+      enrolment_id: enrolmentId,
+      buyer_name: ctx.buyer_name ?? null, buyer_email: ctx.buyer_email ?? null, buyer_phone: ctx.buyer_phone ?? null,
+      seller_legal_name: ctx.seller_legal_name ?? null, seller_gstin: ctx.seller_gstin ?? null,
+      supply_type: supply, gst_enabled: gstPolicy.enabled,
+      items: items.map((i) => ({
+        description: i.description, qty: i.qty,
+        rate_minor: i.computed.gross_minor, discount_minor: i.computed.discount_minor,
+        taxable_minor: i.computed.taxable_minor, gst_pct: i.gst_pct, total_minor: i.computed.total_minor,
+      })),
+      totals,
+      amount_in_words: amountInWordsINR(totals.total_minor),
+      /** FB-2026-089(b) — the fields the window makes editable. Empty is normal and still opens. */
+      custom_fields: customFieldPrompts(tpl?.config ?? null),
+    };
+  }
+
+  /** The enrolment a generate / preview request is about (receipt_id is accepted either way). */
+  private async enrolmentIdFor(dto: any): Promise<number> {
+    let enrolmentId = dto?.enrolment_id ? Number(dto.enrolment_id) : null;
+    if (!enrolmentId && dto?.receipt_id) {
+      const rc = await this.db.one<any>(
+        `SELECT enrolment_id FROM fee_receipt WHERE id = $1::bigint AND deleted_at IS NULL`,
+        [Number(dto.receipt_id)],
+      );
+      if (!rc) throw new NotFoundException('Receipt not found');
+      enrolmentId = Number(rc.enrolment_id);
+    }
+    if (!enrolmentId || !Number.isInteger(enrolmentId)) {
+      throw new BadRequestException('Provide a receipt_id or enrolment_id to generate an invoice.');
+    }
+    return enrolmentId;
+  }
+
   async generate(dto: any, me: { id: number }, scope: ResolvedScope) {
     let enrolmentId = dto?.enrolment_id ? Number(dto.enrolment_id) : null;
     if (!enrolmentId && dto?.receipt_id) {
@@ -508,7 +600,8 @@ export class InvoiceService {
       const gi = await this.get(Number(existing.id), scope);
       return { id: gi.id, invoice_no: gi.invoice_no ?? null, status: gi.status, existing: true, issued: gi.status !== 'draft' };
     }
-    const created = await this.create({ enrolment_id: enrolmentId }, me, scope); // draft (scope-enforced)
+    // FB-2026-089(b) — whatever he typed in the Create Invoice window travels with the create.
+    const created = await this.create({ enrolment_id: enrolmentId, custom_values: dto?.custom_values }, me, scope); // draft (scope-enforced)
     try {
       const iss = await this.issue(created.id, me, scope);
       return { id: created.id, invoice_no: iss.invoice_no, status: iss.status, existing: false, issued: true };

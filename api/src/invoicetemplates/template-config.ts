@@ -345,3 +345,64 @@ export function sanitizeConfig(raw: unknown): InvoiceTemplateConfig {
 export function fillVars(text: string, vars: Record<string, string>): string {
   return String(text ?? '').replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (m, k) => (k in vars ? vars[k] : m));
 }
+
+/* ------------------------------------------------------------------------------------------ */
+/*  FB-2026-089 (b) — per-invoice values for the Additional Details custom fields              */
+/* ------------------------------------------------------------------------------------------ */
+
+/**
+ * The client, 25 Dec 2026: "suppose we have given an additional field in invoices. At the time
+ * of creation, we have to put something in that additional field … there is a commitment with
+ * that client or some services or whatever. We need to write something in the additional field."
+ *
+ * A template's custom field carries a FIXED value — the same words on every invoice it prints.
+ * These two helpers let ONE invoice carry its own: what is typed in the Create Invoice window is
+ * stored on the invoice (`gst_invoice.custom_values`, migration 151) and printed in place of the
+ * template's value for the field with that label.
+ */
+
+/** What the Create Invoice window should offer: the template's custom fields, label and default. */
+export function customFieldPrompts(cfg: InvoiceTemplateConfig | null): Array<{ label: string; value: string }> {
+  return (cfg?.custom_fields ?? []).map((c) => ({ label: c.label, value: c.value }));
+}
+
+/**
+ * Clean what the window sent before it is stored: a `{ label: value }` object, labels limited to
+ * the ones this template actually defines (so a stale screen cannot invent a field), values
+ * length-capped the same way the template's own are, and blanks dropped. Returns null when
+ * nothing usable was typed, so the column stays NULL and the template's values print.
+ */
+export function sanitizeCustomValues(cfg: InvoiceTemplateConfig | null, raw: unknown): Record<string, string> | null {
+  const known = new Set((cfg?.custom_fields ?? []).map((c) => c.label));
+  const pairs: Array<[string, unknown]> = Array.isArray(raw)
+    ? (raw as any[]).map((x) => [String(x?.label ?? ''), x?.value])
+    : (raw && typeof raw === 'object' ? Object.entries(raw as Record<string, unknown>) : []);
+  const out: Record<string, string> = {};
+  for (const [label, value] of pairs) {
+    const l = String(label ?? '').trim();
+    if (!l || !known.has(l)) continue;
+    const v = String(value ?? '').slice(0, 300).trim();
+    if (v) out[l] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/**
+ * The config an invoice PRINTS with: the template, with each custom field that the invoice
+ * carries a typed value for replaced by that value — and made visible, because a value typed on
+ * purpose must appear even if the field is switched off in the design. The Additional Details
+ * section itself is shown when anything is going to print in it. The input config is never
+ * mutated (a published template version is shared by every invoice that cites it).
+ */
+export function withCustomValues(
+  cfg: InvoiceTemplateConfig, values: Record<string, string> | null | undefined,
+): InvoiceTemplateConfig {
+  const v = values && typeof values === 'object' ? values : null;
+  if (!v || !Object.keys(v).length) return cfg;
+  const custom_fields = cfg.custom_fields.map((c) => (
+    c.label in v && String(v[c.label]).trim() ? { ...c, value: String(v[c.label]), visible: true } : { ...c }
+  ));
+  const anyVisible = custom_fields.some((c) => c.visible && c.value);
+  const sections = cfg.sections.map((s) => (s.key === 'custom' && anyVisible ? { ...s, visible: true } : { ...s }));
+  return { ...cfg, custom_fields, sections };
+}

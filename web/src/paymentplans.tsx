@@ -20,7 +20,7 @@ import { fmtINR, parseRupees } from './money';
 import { ListActions, downloadObjectsCsv, useTableSelect, BulkBar, useBulkDelete } from './listtools';
 import { CollectModal } from './sprint5';
 import { RowMenu, RowMenuItem } from './rowactions';
-import { AuditHistoryModal, FeeCards, FeeLedgerModal, PLAN_WORDS, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
+import { AuditHistoryModal, CreateInvoiceModal, FeeCards, FeeLedgerModal, PLAN_WORDS, PlanResetupModal, paymentStatusCell } from './enrolmentfees';
 import { DateRange, DueDateRange, navList, navRange } from './daterange';
 import { askConfirm, askText } from './askdialog';
 
@@ -58,7 +58,7 @@ async function latestReceipt(enrolmentId: number): Promise<any | null> {
  * ENROLMENTS, so receipt-based actions resolve the latest receipt first (a clean toast when
  * none exists yet); Generate/Cancel Invoice work at the enrolment level. Degrades cleanly.
  */
-function duesActionItems(r: any, opts: { can: (p: string) => boolean; onChanged: () => void; onLedger: () => void; onAudit: () => void }): Array<RowMenuItem | false> {
+function duesActionItems(r: any, opts: { can: (p: string) => boolean; onChanged: () => void; onLedger: () => void; onAudit: () => void; onCreateInvoice: (enrolmentId: number) => void }): Array<RowMenuItem | false> {
   const eid = Number(r.enrolment_id);
   const needReceipt = async (): Promise<any | null> => {
     const rec = await latestReceipt(eid);
@@ -67,15 +67,12 @@ function duesActionItems(r: any, opts: { can: (p: string) => boolean; onChanged:
   };
   const preview = async () => { const rec = await needReceipt(); if (rec) openPdf(`/fees/receipts/${rec.id}/pdf`); };
   const print = async () => { const rec = await needReceipt(); if (rec) printPdf(`/fees/receipts/${rec.id}/pdf`); };
-  const genInvoice = async () => {
-    try {
-      const res = await api.post<any>('/invoices/generate', { enrolment_id: eid });
-      if (res?.existing) toast(`Invoice ${res.invoice_no ?? ''} already exists — opening.`);
-      else if (res?.issued) toast(`Invoice ${res.invoice_no} generated.`);
-      else toast('Draft invoice created — set the vertical GSTIN to issue it.');
-      openPdf(`/invoices/${res.id}/pdf`); opts.onChanged();
-    } catch (e: any) { toast(e.message, true); }
-  };
+  /**
+   * FB-2026-089(b) — the SAME Create Invoice window the enrolment row opens. He asked for it
+   * "from where this invoice comes", so every button that raises an invoice from an enrolment
+   * goes through it; nothing is written until Submit.
+   */
+  const genInvoice = () => opts.onCreateInvoice(eid);
   const emailRec = async () => {
     const rec = await needReceipt(); if (!rec) return;
     try { const res = await api.post<any>(`/fees/receipts/${rec.id}/email`);
@@ -493,6 +490,8 @@ export function FeeDuesScreen() {
   const [collectFor, setCollectFor] = useState<number | null>(null);   // Collect fee → the collect modal
   const [ledgerFor, setLedgerFor] = useState<any>(null);               // Fee ledger / Reverse payment (4 Sep)
   const [auditFor, setAuditFor] = useState<any>(null);                 // Payment-terms + level history
+  // FB-2026-089(b) — Create Invoice opens the Create Invoice window, same as the enrolment row
+  const [invoiceFor, setInvoiceFor] = useState<number | null>(null);
   const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
   /**
    * FB-2026-060 (client, 9 Dec 2026) - "Total fees to come tomorrow, next month, next month.
@@ -684,7 +683,8 @@ export function FeeDuesScreen() {
                   ...(can('fee.collect') ? [['rupee', 'Collect fee', () => setCollectFor(Number(r.enrolment_id))] as [string, string, () => void]] : []),
                 ]} />
                 <RowMenu label="Receipt & invoice actions" items={duesActionItems(r, { can, onChanged: after,
-                  onLedger: () => setLedgerFor(duesEnrolment(r)), onAudit: () => setAuditFor(duesEnrolment(r)) })} />
+                  onLedger: () => setLedgerFor(duesEnrolment(r)), onAudit: () => setAuditFor(duesEnrolment(r)),
+                  onCreateInvoice: (id) => setInvoiceFor(id) })} />
               </span>
             ),
           },
@@ -695,6 +695,8 @@ export function FeeDuesScreen() {
       {collectFor != null && <CollectModal enrolmentId={collectFor} onClose={() => setCollectFor(null)} onSaved={() => { setCollectFor(null); after(); }} />}
       {ledgerFor && <FeeLedgerModal enrolment={ledgerFor} onClose={() => setLedgerFor(null)} onChanged={after} />}
       {auditFor && <AuditHistoryModal enrolment={auditFor} onClose={() => setAuditFor(null)} />}
+      {/* FB-2026-089(b) — Create Invoice opens the window here too, not a silent create. */}
+      {invoiceFor != null && <CreateInvoiceModal enrolmentId={invoiceFor} onClose={() => setInvoiceFor(null)} onCreated={after} />}
     </>
   );
 }
