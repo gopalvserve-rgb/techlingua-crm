@@ -90,6 +90,13 @@ const FIRST_RECEIPT_LATERAL = `LEFT JOIN LATERAL (
 
 export interface RevenueOpts {
   from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[]; group_by?: string;
+  /**
+   * FB-2026-085 (client, 20 Dec 2026, Collection Reports): "here you have to put search option,
+   * date wise." A free-text search over the money rows BEHIND the report — receipt / refund
+   * number, the payment reference, and the student's name — so every figure on the screen, the
+   * cards and the exports all narrow to the same set of receipts.
+   */
+  q?: string;
 }
 
 @Injectable()
@@ -108,6 +115,24 @@ export class RevenueService {
     return parts.length ? ' AND ' + parts.join(' AND ') : '';
   }
 
+  /**
+   * FB-2026-085 — the free-text search, as one AND-fragment. EXISTS rather than a JOIN on
+   * purpose: the report GROUPs and SUMs, and a join to lead / student would both multiply rows
+   * and collide with the dimension's own joins (b / v / c / u).
+   *
+   * `docCol` is the row's own document number (fr.receipt_no / rf.refund_no) and `leadCol` its
+   * lead; the student is reached through the enrolment alias `e`, which both queries carry.
+   */
+  private search(docCol: string, refCol: string, leadCol: string, o: RevenueOpts, params: unknown[]): string {
+    const q = String(o.q ?? '').trim();
+    if (!q) return '';
+    params.push(`%${q}%`);
+    const p = `$${params.length}`;
+    return ` AND (${docCol} ILIKE ${p} OR ${refCol} ILIKE ${p}`
+      + ` OR EXISTS (SELECT 1 FROM lead l WHERE l.id = ${leadCol} AND l.full_name ILIKE ${p})`
+      + ` OR EXISTS (SELECT 1 FROM student sp WHERE sp.id = e.student_profile_id AND sp.full_name ILIKE ${p}))`;
+  }
+
   private label(dim: Dimension, raw: string): string {
     return dim === 'mode' ? (MODE_LABELS[raw] ?? raw) : raw;
   }
@@ -124,6 +149,7 @@ export class RevenueService {
     let rDate = '';
     if (dr.from) { rp.push(dr.from); rDate += ` AND fr.received_at >= $${rp.length}::date`; }
     if (dr.to) { rp.push(dr.to); rDate += ` AND fr.received_at < ($${rp.length}::date + 1)`; }
+    rDate += this.search('fr.receipt_no', 'fr.reference', 'fr.lead_id', opts, rp);
     const rd = dimSql(dim, 'fr', 'fr.received_at');
     const receipts = await this.db.query<any>(
       `SELECT ${rd.select} AS label, COALESCE(sum(fr.amount_minor), 0) AS gross_minor, count(*) AS n,
@@ -142,6 +168,7 @@ export class RevenueService {
     let fDate = '';
     if (dr.from) { fp.push(dr.from); fDate += ` AND rf.refunded_at >= $${fp.length}::date`; }
     if (dr.to) { fp.push(dr.to); fDate += ` AND rf.refunded_at < ($${fp.length}::date + 1)`; }
+    fDate += this.search('rf.refund_no', 'rf.reference', 'rf.lead_id', opts, fp);
     const fd = dimSql(dim, 'rf', 'rf.refunded_at');
     const refunds = await this.db.query<any>(
       `SELECT ${fd.select} AS label, COALESCE(sum(rf.amount_minor), 0) AS refunds_minor, count(*) AS n

@@ -10,7 +10,7 @@
  *
  * India-first: ₹ (fmtINR), IST, DateRange. FULL list treatment on the report list.
  */
-import { useContext, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Ic } from './icons';
 import { Cell, Kpis, TableCard } from './renderer';
 import { useFetch, useRef_ } from './refdata';
@@ -129,9 +129,20 @@ export function CollectionReportsScreen() {
   const [range, setRange] = useState<DateRangeValue>(navRange);
   const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
   const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
+  /**
+   * FB-2026-085 — "here you have to put search option, date wise." The date part was already
+   * here (DateRange); this is the search. It is typed here and applied on the server, so the
+   * cards, the donut, the table and the Excel / PDF / CSV exports all narrow together — a
+   * printed report always matches what was on the screen. Debounced, because every keystroke
+   * would otherwise re-run a grouped report over every receipt in the period.
+   */
+  const [qText, setQText] = useState('');
+  const [q, setQ] = useState('');
+  useEffect(() => { const t = setTimeout(() => setQ(qText.trim()), 300); return () => clearTimeout(t); }, [qText]);
   const after = () => setTick((t) => t + 1);
 
   const base = scopeQs(range, fBranches, fVerticals);
+  if (q) base.set('q', q);
   const qs = new URLSearchParams(base); qs.set('dimension', dimension);
   const rep = useFetch<any>(`/collection-reports?${qs.toString()}`, [`${qs.toString()}~${tick}`]);
   const rows: any[] = rep.data?.rows ?? [];
@@ -147,6 +158,9 @@ export function CollectionReportsScreen() {
     from: range.from, to: range.to,
     branch_ids: fBranches.length ? fBranches.join(',') : undefined,
     vertical_ids: fVerticals.length ? fVerticals.join(',') : undefined,
+    // FB-2026-085 — the search travels with the card, so the list that opens is the same set
+    // of receipts the number was counted from.
+    q: q || undefined,
     split,
   });
   /** A card's share of gross, as his mock-up shows it ("78.31%"); blank when there is nothing. */
@@ -193,6 +207,15 @@ export function CollectionReportsScreen() {
             {REPORT_DIMS.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
           </select>
         </label>
+        {/* FB-2026-085 — "here you have to put search option, date wise." */}
+        <label className="fchip" style={{ minWidth: 230 }}><Ic k="search" />
+          <input value={qText} onChange={(e) => setQText(e.target.value)} data-testid="crep-search"
+            aria-label="Search collections by student, receipt number or reference"
+            placeholder="Search student / receipt no / reference"
+            style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit', width: '100%' }} />
+          {qText ? <button className="icon-btn sm" title="Clear the search" aria-label="Clear the search"
+            onClick={() => setQText('')}><Ic k="x" /></button> : null}
+        </label>
         <FilterMulti label="Branch" icon="branch" value={fBranches} options={(ref.branches ?? []) as any} onChange={setFBranches} />
         <FilterMulti label="Vertical" icon="ops" value={fVerticals} options={(ref.verticals ?? []) as any} onChange={setFVerticals} />
         <DateRange value={range} onChange={setRange} idPrefix="crep-dr" />
@@ -204,7 +227,7 @@ export function CollectionReportsScreen() {
           refunds: (r.refunds_minor / 100).toFixed(2), net: (r.net_minor / 100).toFixed(2), receipts: r.receipts_n,
         })))} onRefresh={after} />}
         cols={[dimName, 'Gross collected', 'Fresh collection', 'Due fee collection', 'Refunds', 'Net collected', 'Receipts']}
-        empty="No collections in this period."
+        empty={q ? `No collections in this period match “${q}”.` : 'No collections in this period.'}
         rows={rows.map((r): Cell[] => [
           r.label, { mono: fmtINR(r.gross_minor) }, { mono: fmtINR(r.fresh_minor) }, { mono: fmtINR(r.due_minor) },
           { mono: fmtINR(r.refunds_minor) }, { mono: fmtINR(r.net_minor) }, String(r.receipts_n),

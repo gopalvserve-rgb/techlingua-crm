@@ -46,14 +46,14 @@ export class CollectionReportService {
     return r?.name ?? 'Organisation';
   }
 
-  async report(scope: ResolvedScope, opts: { dimension?: string; from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[] }) {
+  async report(scope: ResolvedScope, opts: { dimension?: string; from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[]; q?: string }) {
     const dim = (opts.dimension ?? 'day') as Dimension;
     if (!(COLLECTION_DIMENSIONS as readonly string[]).includes(dim)) throw new BadRequestException(`Unknown report dimension "${dim}"`);
     const data = await this.revenue.collection(scope, { ...opts, group_by: dim });
     return { dimension: dim, dimension_label: DIM_LABEL[dim], ...data };
   }
 
-  private async exportRows(scope: ResolvedScope, opts: { dimension?: string; from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[] }) {
+  private async exportRows(scope: ResolvedScope, opts: { dimension?: string; from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[]; q?: string }) {
     const rep = await this.report(scope, opts);
     const dimLabel = rep.dimension_label;
     const columns: Array<{ key: string; label: string; type: 'text' | 'money' | 'number' }> = [
@@ -72,7 +72,7 @@ export class CollectionReportService {
     return { rep, columns, rows, dimLabel };
   }
 
-  async export(scope: ResolvedScope, format: string, opts: { dimension?: string; from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[] }): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
+  async export(scope: ResolvedScope, format: string, opts: { dimension?: string; from?: string; to?: string; branch_ids?: number[]; vertical_ids?: number[]; q?: string }): Promise<{ buffer: Buffer; filename: string; contentType: string }> {
     const { rep, columns, rows, dimLabel } = await this.exportRows(scope, opts);
     const org = await this.orgName();
     const range = `${rep.range.from ?? 'start'} to ${rep.range.to ?? 'today'}`;

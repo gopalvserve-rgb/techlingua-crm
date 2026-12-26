@@ -1949,6 +1949,16 @@ export function ReceiptViewModal({ r, onClose }: { r: any; onClose: () => void }
   );
 }
 
+/**
+ * FB-2026-086 — the payment modes a fee receipt may carry, for the Mode of payment filter.
+ * These five are what the database accepts (`fee_receipt.mode`), so there is no sixth option
+ * that would silently return nothing; "bank transfer" is recorded as Online transfer.
+ */
+export const PAYMENT_MODES: Array<{ key: string; label: string }> = [
+  { key: 'cash', label: 'Cash' }, { key: 'upi', label: 'UPI' }, { key: 'card', label: 'Card' },
+  { key: 'cheque', label: 'Cheque' }, { key: 'online', label: 'Online transfer' },
+];
+
 export function FeeCollection() {
   const { can } = useAuth();
   const ref = useRef_();
@@ -1965,10 +1975,23 @@ export function FeeCollection() {
   // shows exactly that card's receipts. A chip says so and clears it, so nobody is left looking at
   // a filtered list with no sign of why. No `split` in the URL → the whole list, as before.
   const [split, setSplit] = useState<string>(() => navList('split')[0] ?? '');
+  /**
+   * FB-2026-085 / FB-2026-086 (client, 20 Dec 2026) — "then you can put a search option here …
+   * after that, you can also filter the mode of payment option … cash, UPI, card, online, bank
+   * transfer." The receipts endpoint has taken `q` and `mode` all along; this is the screen for
+   * them. The search is debounced so a long list is not re-queried on every keystroke, and both
+   * arrive pre-set when a Collection Reports card opens this list.
+   */
+  const [qText, setQText] = useState<string>(() => navList('q')[0] ?? '');
+  const [q, setQ] = useState<string>(() => navList('q')[0] ?? '');
+  useEffect(() => { const t = setTimeout(() => setQ(qText.trim()), 300); return () => clearTimeout(t); }, [qText]);
+  const [mode, setMode] = useState<string>(() => navList('mode')[0] ?? '');
   const fq = new URLSearchParams();
   if (range.from) fq.set('from', range.from);
   if (range.to) fq.set('to', range.to);
   if (split) fq.set('split', split);
+  if (q) fq.set('q', q);
+  if (mode) fq.set('mode', mode);
   if (fBranches.length) fq.set('branch_ids', fBranches.join(','));
   if (fVerticals.length) fq.set('vertical_ids', fVerticals.join(','));
   fq.set('include_reversed', '1');   // reversed payments stay on record, struck through (4 Sep)
@@ -2002,6 +2025,26 @@ export function FeeCollection() {
         { lab: 'Receipts', val: String(s?.receipts ?? 0), ic: 'doc' },
       ]} />
       <div className="filters" style={{ marginBottom: 12 }}>
+        {/* FB-2026-086 — "then you can put a search option here." Receipt number, student name
+            and the payment reference, the same four columns the endpoint already searched. */}
+        <label className="fchip" style={{ minWidth: 230 }}><Ic k="search" />
+          <input value={qText} onChange={(e) => setQText(e.target.value)} data-testid="fees-search"
+            aria-label="Search receipts by student, receipt number or reference"
+            placeholder="Search student / receipt no / reference"
+            style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit', width: '100%' }} />
+          {qText ? <button className="icon-btn sm" title="Clear the search" aria-label="Clear the search"
+            onClick={() => setQText('')}><Ic k="x" /></button> : null}
+        </label>
+        {/* FB-2026-086 — "you can also filter the mode of payment option … cash, UPI, card,
+            online, bank transfer." These five are the modes a receipt may actually carry. */}
+        <label className="fchip"><Ic k="rupee" />
+          <select value={mode} onChange={(e) => setMode(e.target.value)} data-testid="fees-mode"
+            aria-label="Filter by mode of payment"
+            style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }}>
+            <option value="">All payment modes</option>
+            {(PAYMENT_MODES).map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}
+          </select>
+        </label>
         <FilterMulti label="Branch" icon="branch" value={fBranches} options={(ref.branches ?? []) as any} onChange={setFBranches} />
         <FilterMulti label="Vertical" icon="ops" value={fVerticals} options={(ref.verticals ?? []) as any} onChange={setFVerticals} />
         <DateRange value={range} onChange={setRange} idPrefix="fees-dr" />
@@ -2045,7 +2088,7 @@ export function FeeCollection() {
           branch: r.branch_name || '', vertical: r.vertical_name || '', course: r.course_name || '',
         })))} onRefresh={bump} />}
         cols={['Receipt', 'Student', 'Phone & Actions', 'Enrolment', 'Paid Amount', 'Payment Mode', 'Reference', 'Received Date', 'Due After Payment', 'Current Due', 'Status', 'Branch', 'Vertical', 'Course', 'Actions']}
-        empty="No payments recorded yet"
+        empty={q || mode ? 'No receipts match this search / payment mode.' : 'No payments recorded yet'}
         rows={rows.map((r): Cell[] => {
           const reversed = r.reversal_status === 'reversed';
           const strike = reversed ? { textDecoration: 'line-through', opacity: 0.6 } : undefined;
