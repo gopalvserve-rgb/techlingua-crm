@@ -590,6 +590,12 @@ export class InvoiceService {
       `SELECT e.id, e.enrolment_no, e.quotation_id, e.lead_id, e.student_profile_id, e.course_id,
               e.branch_id, e.vertical_id, e.pipeline_id, e.campaign_id, e.counsellor_id, e.team_id,
               e.fee_minor, e.discount_minor, e.net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor,
+              -- FB-2026-090 (client, 26 Dec 2026): "in level history, everyone has got this
+              -- discount. 5500, 5500, 5500 … it is being printed wrong there." enrolmentDefaultItems
+              -- reads discount_scope to decide between each level's OWN discount and a pro-rata
+              -- spread, and this SELECT never fetched the column — so it was undefined, read as
+              -- 'overall', and EVERY invoice pro-rated. Six live enrolments say 'level'.
+              e.discount_scope,
               l.full_name AS lead_name, l.phone AS lead_phone, l.email AS lead_email, l.state_id AS lead_state_id,
               c.name AS course_name,
               -- dev/88: prefer the VERTICAL's billing identity (GST at vertical granularity),
