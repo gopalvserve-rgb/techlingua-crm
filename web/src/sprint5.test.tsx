@@ -359,7 +359,9 @@ describe('Fee Collection — LITE, and it says so', () => {
     render(<FeeCollection />);
     expect(await screen.findByText('RCP-2026/0001')).toBeTruthy();
     expect(screen.getByText('UTR9876543210')).toBeTruthy();
-    expect(screen.getByText('UPI')).toBeTruthy();
+    // FB-2026-086 added a "Mode of payment" filter whose options are named the same way, so
+    // this looks for the BADGE on the receipt row, not for the word anywhere on the screen.
+    expect(screen.getAllByText('UPI').some((n) => n.className.includes('bdg'))).toBe(true);
     expect(screen.getByText('Collection by mode')).toBeTruthy();
   });
 
