@@ -94,10 +94,15 @@ describe('FB-2026-081 (b)+(c) — NOTHING ALREADY PRICED CHANGES', () => {
     });
   }
 
-  it('an enrolment with NO levels is built exactly as before — same line, same words', () => {
+  /**
+   * FB-2026-090 re-open (26 Dec 2026) changed ONE thing here: the single line now shows the fee
+   * and the discount instead of the net with an empty Discount column. The taxable value is
+   * the same ₹25,000 either way, so no total moves — see fb090b-lumped-discount.spec.ts.
+   */
+  it('an enrolment with NO levels is still one line — now showing its discount', () => {
     expect(enrolmentDefaultItems(NO_LEVELS, [])).toEqual([{
       course_id: 7, description: 'French Language — course fee', qty: 1,
-      unit_price_minor: 2500000, discount_type: 'amount', discount_value: 0, gst_pct: 18,
+      unit_price_minor: 3000000, discount_type: 'amount', discount_value: '5000.00', gst_pct: 18,
     }]);
   });
 });

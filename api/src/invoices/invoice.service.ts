@@ -92,18 +92,39 @@ export function enrolmentDefaultItems(e: any, levels: EnrolmentLevelRow[] = []) 
     gst_pct: gstPct,
   }] : [];
 
-  // the one lumped line, exactly as it has always been built
-  const lumped = () => [{
-    course_id: courseId,
-    description: courseName ? `${courseName} — course fee` : 'Course fee',
-    qty: 1,
-    // the enrolment's NET fee (fee - discount) is the taxable value; GST is added ON TOP.
-    unit_price_minor: Number(e.net_fee_minor),
-    discount_type: 'amount' as const, discount_value: 0,
-    // FB-2026-082 — the VERTICAL's rate, and 0 when that vertical does not charge GST.
-    // This was a hard-coded 18, which is exactly the "whether we click it or not" he saw.
-    gst_pct: gstPct,
-  }, ...examLine];
+  /**
+   * The one lumped line, for an enrolment with no levels.
+   *
+   * FB-2026-090 RE-OPENED (26 Dec 2026) — "still problem is same in other new enrollment …
+   * i created new enrollment abhishek kumar the problem is same for this." His SAPFI09-003
+   * has a ₹6,500 discount on a ₹31,500 course fee, and the invoice printed Fee ₹25,000,
+   * Discount —, Amount ₹25,000: the fee was understated and **the discount did not appear at
+   * all**. The line carried the NET fee with a zero discount, so the only place the discount
+   * could have shown was a column that was always empty.
+   *
+   * It now prints what the enrolment records: the fee, the discount, and the net beside it.
+   * The taxable value, the tax and the grand total are unchanged to the paise — net is still
+   * fee − discount — so no total anywhere moves. Where the enrolment's own three figures do
+   * not reconcile, the old single net line is kept rather than printing a discount that would
+   * misstate it.
+   */
+  const lumped = () => {
+    const gross = Number(e.fee_minor ?? 0);
+    const cut = Number(e.discount_minor ?? 0);
+    const netFee = Number(e.net_fee_minor ?? 0);
+    const showCut = cut > 0 && gross > 0 && gross - cut === netFee;
+    return [{
+      course_id: courseId,
+      description: courseName ? `${courseName} — course fee` : 'Course fee',
+      qty: 1,
+      // the taxable value is still NET (fee − discount); GST is added ON TOP of it.
+      unit_price_minor: showCut ? gross : netFee,
+      discount_type: 'amount' as const, discount_value: showCut ? minorToRupees(cut) : 0,
+      // FB-2026-082 — the VERTICAL's rate, and 0 when that vertical does not charge GST.
+      // This was a hard-coded 18, which is exactly the "whether we click it or not" he saw.
+      gst_pct: gstPct,
+    }, ...examLine];
+  };
 
   const fees = levels.map((l) => Math.trunc(Number(l.fee_minor ?? 0)));
   const grossSum = fees.reduce((a, b) => a + b, 0);

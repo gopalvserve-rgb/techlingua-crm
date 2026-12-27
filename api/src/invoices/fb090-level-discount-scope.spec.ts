@@ -157,12 +157,18 @@ describe('FB-2026-090 — nothing else changes shape', () => {
     expect(cuts(ctx.defaultItems)).toEqual([3000]);
   });
 
-  it('an enrolment with no levels is still the one lumped line, untouched', async () => {
+  // Re-opened 26 Dec: the lumped line now prints the fee and the discount rather than the net
+  // and an empty Discount column — his SAPFI09-003 showed ₹25,000 with no sign of its ₹6,500.
+  // Still one line, still the same taxable value. See fb090b-lumped-discount.spec.ts.
+  it('an enrolment with no levels is still the one lumped line, now showing its discount', async () => {
     const row = { ...FRE003_ROW, discount_scope: 'level', exam_fee_minor: 0 };
     const ctx = await ctxFor(row, []);
     expect(ctx.defaultItems).toHaveLength(1);
     expect(ctx.defaultItems[0].description).toBe('French Language — course fee');
-    expect(Number(ctx.defaultItems[0].unit_price_minor)).toBe(5000000);
+    expect(Number(ctx.defaultItems[0].unit_price_minor)).toBe(6650000);
+    expect(ctx.defaultItems[0].discount_value).toBe('16500.00');
+    expect(Number(ctx.defaultItems[0].unit_price_minor)
+      - Math.round(Number(ctx.defaultItems[0].discount_value) * 100)).toBe(5000000);
   });
 
   it('an enrolment whose levels do not add up to its fee still falls back to the lumped line', async () => {
