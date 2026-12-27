@@ -366,23 +366,40 @@ export function customFieldPrompts(cfg: InvoiceTemplateConfig | null): Array<{ l
   return (cfg?.custom_fields ?? []).map((c) => ({ label: c.label, value: c.value }));
 }
 
+/** The same caps the Invoice Builder puts on a template's own custom fields. */
+export const CUSTOM_VALUE_MAX = 300;
+export const CUSTOM_LABEL_MAX = 60;
+export const CUSTOM_VALUES_MAX = 20;
+
 /**
- * Clean what the window sent before it is stored: a `{ label: value }` object, labels limited to
- * the ones this template actually defines (so a stale screen cannot invent a field), values
+ * Clean what the window sent before it is stored: a `{ label: value }` object, values
  * length-capped the same way the template's own are, and blanks dropped. Returns null when
  * nothing usable was typed, so the column stays NULL and the template's values print.
+ *
+ * **FB-2026-089 re-opened, 26 Dec 2026 — "not able to type any details, commitment, anything in
+ * this box."** The first cut only kept labels the template already defined, so a design with no
+ * custom fields gave him nothing to type into — and both of his live designs have none. (He had
+ * just switched the "Additional details" SECTION on in Page Setup, which is a different thing
+ * from defining a field, and our own answer sent him to the wrong place for it.) A detail he
+ * types on one invoice is now kept whether or not the design names it, which is what he asked
+ * for from the start: "there is a commitment with that client or some services or whatever. We
+ * need to write something in the additional field."
+ *
+ * The caps are the Builder's own, so nothing can be typed here that could not be configured
+ * there: at most 20 details, a 60-character label, a 300-character value.
  */
 export function sanitizeCustomValues(cfg: InvoiceTemplateConfig | null, raw: unknown): Record<string, string> | null {
-  const known = new Set((cfg?.custom_fields ?? []).map((c) => c.label));
   const pairs: Array<[string, unknown]> = Array.isArray(raw)
     ? (raw as any[]).map((x) => [String(x?.label ?? ''), x?.value])
     : (raw && typeof raw === 'object' ? Object.entries(raw as Record<string, unknown>) : []);
   const out: Record<string, string> = {};
   for (const [label, value] of pairs) {
-    const l = String(label ?? '').trim();
-    if (!l || !known.has(l)) continue;
-    const v = String(value ?? '').slice(0, 300).trim();
-    if (v) out[l] = v;
+    const l = String(label ?? '').trim().slice(0, CUSTOM_LABEL_MAX).trim();
+    const v = String(value ?? '').slice(0, CUSTOM_VALUE_MAX).trim();
+    // a value with no label has nowhere to print; a label with no value is nothing to print
+    if (!l || !v) continue;
+    if (!(l in out) && Object.keys(out).length >= CUSTOM_VALUES_MAX) continue;
+    out[l] = v;
   }
   return Object.keys(out).length ? out : null;
 }
@@ -402,6 +419,14 @@ export function withCustomValues(
   const custom_fields = cfg.custom_fields.map((c) => (
     c.label in v && String(v[c.label]).trim() ? { ...c, value: String(v[c.label]), visible: true } : { ...c }
   ));
+  // FB-2026-089 (re-opened) — a detail he typed under a label the design does not define is
+  // still his detail: it is appended rather than dropped, or the invoice would quietly print
+  // less than the window showed him. Order: the design's own fields first, then his, as typed.
+  const named = new Set(cfg.custom_fields.map((c) => c.label));
+  for (const [label, value] of Object.entries(v)) {
+    if (named.has(label) || !String(value ?? '').trim()) continue;
+    custom_fields.push({ label, value: String(value), visible: true });
+  }
   const anyVisible = custom_fields.some((c) => c.visible && c.value);
   const sections = cfg.sections.map((s) => (s.key === 'custom' && anyVisible ? { ...s, visible: true } : { ...s }));
   return { ...cfg, custom_fields, sections };

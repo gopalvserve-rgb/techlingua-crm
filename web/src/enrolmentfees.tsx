@@ -287,7 +287,20 @@ export function CreateInvoiceModal({ enrolmentId, onClose, onCreated }: {
 }) {
   const [prev, setPrev] = useState<any | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [vals, setVals] = useState<Record<string, string>>({});
+  /**
+   * FB-2026-089 RE-OPENED (26 Dec 2026) — **"not able to type any details, commitment, anything
+   * in this box."** The first cut only offered a box per custom field the invoice DESIGN
+   * defines, and both of his live designs define none — so the window opened with nothing to
+   * type into. (He had just switched the "Additional details" section on in Page Setup, which
+   * turns the section on but defines no field.)
+   *
+   * So the details are now a LIST he owns on this one invoice: the design's own fields come
+   * first with their label fixed, and he can add his own line — label and value both typed —
+   * for "the commitment with that client or some services or whatever". A design with no
+   * fields at all opens with one empty line waiting, so there is always somewhere to type.
+   * Nothing here changes the design; it is stored on the invoice and printed on it.
+   */
+  const [rows, setRows] = useState<Array<{ label: string; value: string; fixed: boolean }>>([]);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -296,20 +309,27 @@ export function CreateInvoiceModal({ enrolmentId, onClose, onCreated }: {
       .then((p) => {
         if (!live) return;
         setPrev(p);
-        const seed: Record<string, string> = {};
-        for (const f of (p?.custom_fields ?? [])) seed[f.label] = String(f.value ?? '');
-        setVals(seed);
+        const seed = (p?.custom_fields ?? []).map((f: any) => ({
+          label: String(f.label ?? ''), value: String(f.value ?? ''), fixed: true,
+        }));
+        setRows(seed.length || p?.existing ? seed : [{ label: '', value: '', fixed: false }]);
       })
       .catch((e) => live && setErr((e as Error).message));
     return () => { live = false; };
   }, [enrolmentId]);
+
+  const setRow = (i: number, patch: Partial<{ label: string; value: string }>) =>
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
 
   const submit = async () => {
     setBusy(true); setErr(null);
     try {
       const res = await api.post<any>('/invoices/generate', {
         enrolment_id: enrolmentId,
-        custom_values: Object.entries(vals).map(([label, value]) => ({ label, value })),
+        // a line with no label has nowhere to print and a line with no value prints nothing
+        custom_values: rows
+          .filter((r) => r.label.trim() && r.value.trim())
+          .map((r) => ({ label: r.label.trim(), value: r.value })),
       });
       toast(res?.existing ? `Invoice ${res.invoice_no ?? ''} already exists.`
         : res?.issued ? `Invoice ${res.invoice_no} created.`
@@ -318,7 +338,6 @@ export function CreateInvoiceModal({ enrolmentId, onClose, onCreated }: {
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   };
 
-  const fields: Array<{ label: string; value: string }> = prev?.custom_fields ?? [];
   const items: any[] = prev?.items ?? [];
   const t = prev?.totals;
 
@@ -366,26 +385,38 @@ export function CreateInvoiceModal({ enrolmentId, onClose, onCreated }: {
                 </tbody>
               </table>
 
-              {/* "Then what will be the additional field? It will be editable here." */}
+              {/* "Then what will be the additional field? It will be editable here."
+                  Re-opened 26 Dec: he must be able to type here whether or not the design
+                  names a field, so each line's LABEL is typed too unless the design fixed it. */}
               <div className="fhint" style={{ marginTop: 14, marginBottom: 4 }}>Additional details</div>
-              {fields.length ? (
-                <div className="frm">
-                  {fields.map((f) => (
-                    <div className="fld span2" key={f.label}>
-                      <label htmlFor={`ci-cf-${f.label}`}>{f.label}</label>
-                      <input id={`ci-cf-${f.label}`} className="ainp" maxLength={300}
-                        data-testid={`ci-cf-${f.label}`}
-                        value={vals[f.label] ?? ''}
-                        onChange={(ev) => setVals((v) => ({ ...v, [f.label]: ev.target.value }))} />
-                    </div>
-                  ))}
+              <div className="sub" style={{ marginBottom: 6 }} data-testid="ci-cf-hint">
+                Anything you type here prints on THIS invoice only, under “Additional details”.
+                The invoice design is not changed.
+              </div>
+              {rows.map((r, i) => (
+                <div key={i} style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+                  <input className="ainp" style={{ width: 160 }} maxLength={60}
+                    placeholder="Label (e.g. Commitment)" readOnly={r.fixed}
+                    aria-label={r.fixed ? `${r.label} — label` : `Detail ${i + 1} label`}
+                    data-testid={`ci-cf-label-${i}`}
+                    value={r.label} onChange={(ev) => setRow(i, { label: ev.target.value })} />
+                  <input className="ainp" style={{ flex: 1 }} maxLength={300}
+                    placeholder="What should print on this invoice"
+                    aria-label={r.label ? `${r.label} — value` : `Detail ${i + 1} value`}
+                    data-testid={`ci-cf-value-${i}`}
+                    value={r.value} onChange={(ev) => setRow(i, { value: ev.target.value })} />
+                  {r.fixed ? null : (
+                    <button className="icon-btn sm" type="button" title="Remove this detail"
+                      aria-label={`Remove detail ${i + 1}`} data-testid={`ci-cf-del-${i}`}
+                      onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}><Ic k="x" /></button>
+                  )}
                 </div>
-              ) : (
-                <div className="empty-note" data-testid="ci-nofields">
-                  This invoice design has no additional fields to fill in. Add them in
-                  Administration › Fee Invoice Builder › Additional details, and they will appear here.
-                </div>
-              )}
+              ))}
+              <button className="btn sm" type="button" data-testid="ci-cf-add"
+                disabled={rows.length >= 20}
+                onClick={() => setRows((rs) => [...rs, { label: '', value: '', fixed: false }])}>
+                <Ic k="plus" />Add a detail
+              </button>
             </>
           ) : null}
         </div>

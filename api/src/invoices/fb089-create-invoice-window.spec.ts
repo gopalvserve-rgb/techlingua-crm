@@ -60,8 +60,14 @@ describe('FB-2026-089(b) — cleaning what the window sent', () => {
     expect(sanitizeCustomValues(cfg, { Services: 'Weekend batch' })).toEqual({ Services: 'Weekend batch' });
   });
 
-  it('drops a label the template does not define — a stale screen cannot invent a field', () => {
-    expect(sanitizeCustomValues(cfg, [{ label: 'Secret', value: 'x' }])).toBeNull();
+  /**
+   * RE-OPENED 26 Dec 2026 — "not able to type any details, commitment, anything in this box."
+   * This rule used to be the opposite: a label the template did not define was dropped. Both
+   * of his live designs define NO custom field, so that rule left him with nothing to type,
+   * which is the whole point of the note. A detail he types on one invoice is his detail.
+   */
+  it('KEEPS a label the template does not define — it is his detail, on his invoice', () => {
+    expect(sanitizeCustomValues(cfg, [{ label: 'Secret', value: 'x' }])).toEqual({ Secret: 'x' });
   });
 
   it('drops blanks, so an untouched field does not overwrite the template value', () => {
@@ -80,8 +86,23 @@ describe('FB-2026-089(b) — cleaning what the window sent', () => {
     }
   });
 
-  it('a template with no custom fields accepts nothing', () => {
-    expect(sanitizeCustomValues(defaultConfig(), [{ label: 'Commitment', value: 'x' }])).toBeNull();
+  it('a template with no custom fields still takes what he types — his own designs have none', () => {
+    expect(sanitizeCustomValues(defaultConfig(), [{ label: 'Commitment', value: 'x' }]))
+      .toEqual({ Commitment: 'x' });
+  });
+
+  it('a value with no label is dropped — it would have nowhere to print', () => {
+    expect(sanitizeCustomValues(defaultConfig(), [{ label: '   ', value: 'x' }])).toBeNull();
+  });
+
+  it('a label is capped at 60 characters, as the Builder caps its own', () => {
+    const out = sanitizeCustomValues(defaultConfig(), [{ label: 'L'.repeat(200), value: 'x' }])!;
+    expect(Object.keys(out)[0]).toHaveLength(60);
+  });
+
+  it('at most 20 details, the same limit the Invoice Builder allows', () => {
+    const many = Array.from({ length: 30 }, (_, i) => ({ label: `L${i}`, value: 'x' }));
+    expect(Object.keys(sanitizeCustomValues(defaultConfig(), many)!)).toHaveLength(20);
   });
 });
 
@@ -97,6 +118,32 @@ describe('FB-2026-089(b) — what the invoice prints', () => {
     const out = withCustomValues(cfg, { Commitment: 'Weekend batch' });
     expect(out.custom_fields[0].visible).toBe(true);
     expect(out.sections.find((s) => s.key === 'custom')!.visible).toBe(true);
+  });
+
+  /**
+   * RE-OPENED 26 Dec 2026 — the half of the note that was wrong. A detail typed under a label
+   * the design never names has to PRINT, or the window would be a form that throws away what
+   * he puts in it. His two live designs name no field at all, so this is the only path that
+   * ever runs on his system today.
+   */
+  it('a detail typed under a label the design does not name is APPENDED and prints', () => {
+    const cfg = tplWith([]);
+    const out = withCustomValues(cfg, { Commitment: '3 free demo classes' });
+    expect(out.custom_fields).toEqual([{ label: 'Commitment', value: '3 free demo classes', visible: true }]);
+    expect(out.sections.find((s) => s.key === 'custom')!.visible).toBe(true);
+  });
+
+  it('the design’s own fields come first, then his, in the order he typed them', () => {
+    const cfg = tplWith([{ label: 'Commitment', value: 'As agreed' }]);
+    const out = withCustomValues(cfg, { Commitment: 'New words', Services: 'Weekend batch', Note: 'Paid cash' });
+    expect(out.custom_fields.map((c) => c.label)).toEqual(['Commitment', 'Services', 'Note']);
+    expect(out.custom_fields.map((c) => c.value)).toEqual(['New words', 'Weekend batch', 'Paid cash']);
+  });
+
+  it('the template object handed in is never mutated — a published version is shared', () => {
+    const cfg = tplWith([]);
+    withCustomValues(cfg, { Commitment: 'x' });
+    expect(cfg.custom_fields).toEqual([]);
   });
 
   it('a field with no typed value keeps the template’s value and its own switch', () => {
@@ -238,10 +285,18 @@ describe('FB-2026-089(b) — Submit stores what was typed', () => {
     expect(insertOf(writes).params[38]).toBeNull();
   });
 
-  it('a label the template does not define is dropped before it is stored', async () => {
+  // RE-OPENED 26 Dec — a detail under a label the design does not name is stored too, or the
+  // window would show him something the invoice then silently dropped.
+  it('a label the template does not define is stored as typed', async () => {
     const { svc, writes } = serverOver({ tpl: tplWith([{ label: 'Commitment' }]) });
     await svc.create({ enrolment_id: 50, custom_values: [{ label: 'Nonsense', value: 'x' }] }, { id: 1 }, {} as any);
-    expect(insertOf(writes).params[38]).toBeNull();
+    expect(JSON.parse(insertOf(writes).params[38] as string)).toEqual({ Nonsense: 'x' });
+  });
+
+  it('and so is one typed against a design that defines no field at all', async () => {
+    const { svc, writes } = serverOver({ tpl: tplWith([]) });
+    await svc.create({ enrolment_id: 50, custom_values: [{ label: 'Commitment', value: '3 demo classes' }] }, { id: 1 }, {} as any);
+    expect(JSON.parse(insertOf(writes).params[38] as string)).toEqual({ Commitment: '3 demo classes' });
   });
 
   it('generate() carries the window’s values into the create', async () => {

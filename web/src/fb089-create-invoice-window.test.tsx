@@ -83,15 +83,17 @@ describe('FB-2026-089(b) — Create Invoice opens a window instead of creating s
 
   it('the additional fields are editable, seeded with the template’s own value', async () => {
     render(<CreateInvoiceModal enrolmentId={50} onClose={() => undefined} onCreated={() => undefined} />);
-    await waitFor(() => expect(screen.queryByTestId('ci-cf-Commitment')).not.toBeNull());
-    expect((screen.getByTestId('ci-cf-Commitment') as HTMLInputElement).value).toBe('As agreed');
-    expect((screen.getByTestId('ci-cf-Services') as HTMLInputElement).value).toBe('');
+    await waitFor(() => expect(screen.queryByTestId('ci-cf-value-0')).not.toBeNull());
+    expect((screen.getByTestId('ci-cf-label-0') as HTMLInputElement).value).toBe('Commitment');
+    expect((screen.getByTestId('ci-cf-value-0') as HTMLInputElement).value).toBe('As agreed');
+    expect((screen.getByTestId('ci-cf-label-1') as HTMLInputElement).value).toBe('Services');
+    expect((screen.getByTestId('ci-cf-value-1') as HTMLInputElement).value).toBe('');
   });
 
   it('Submit sends what was typed, and only then is the invoice created', async () => {
     render(<CreateInvoiceModal enrolmentId={50} onClose={() => undefined} onCreated={() => undefined} />);
-    await waitFor(() => expect(screen.queryByTestId('ci-cf-Commitment')).not.toBeNull());
-    fireEvent.change(screen.getByTestId('ci-cf-Commitment'), { target: { value: '3 free demo classes' } });
+    await waitFor(() => expect(screen.queryByTestId('ci-cf-value-0')).not.toBeNull());
+    fireEvent.change(screen.getByTestId('ci-cf-value-0'), { target: { value: '3 free demo classes' } });
     expect(generates()).toHaveLength(0);
     fireEvent.click(screen.getByTestId('ci-submit'));
     await waitFor(() => expect(generates()).toHaveLength(1));
@@ -124,11 +126,18 @@ describe('FB-2026-089(b) — Create Invoice opens a window instead of creating s
 });
 
 describe('FB-2026-089(b) — "yes everytime wheather there is nothing to type"', () => {
-  it('with NO additional fields the window still opens, and says why it is empty', async () => {
+  /**
+   * RE-OPENED 26 Dec 2026 — "not able to type any details, commitment, anything in this box."
+   * This test used to assert the OPPOSITE: with no fields the window showed a note pointing at
+   * the Invoice Builder and offered nothing to type. Both of his live designs define no field,
+   * so that note was all he ever saw. Now the window opens with an empty line waiting.
+   */
+  it('with NO additional fields the window still opens, with an empty line to type in', async () => {
     previewBody = { ...PREVIEW, custom_fields: [] };
     render(<CreateInvoiceModal enrolmentId={50} onClose={() => undefined} onCreated={() => undefined} />);
-    await waitFor(() => expect(screen.queryByTestId('ci-nofields')).not.toBeNull());
-    expect(screen.getByTestId('ci-nofields').textContent).toMatch(/Fee Invoice Builder/);
+    await waitFor(() => expect(screen.queryByTestId('ci-cf-value-0')).not.toBeNull());
+    expect((screen.getByTestId('ci-cf-label-0') as HTMLInputElement).value).toBe('');
+    expect((screen.getByTestId('ci-cf-value-0') as HTMLInputElement).value).toBe('');
     expect(screen.queryByTestId('ci-submit')).not.toBeNull();
     expect(generates()).toHaveLength(0);
   });
