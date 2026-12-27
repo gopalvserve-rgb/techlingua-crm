@@ -5429,7 +5429,7 @@ function StudentDashboard() {
     { lab: 'Assigned to a batch', val: String(k?.in_batch ?? 0), ic: 'grid',
       onClick: () => go('students', 'batches'), navLabel: `Students in a batch: ${k?.in_batch ?? 0}. Open Batches` },
     { lab: 'Fees collected', val: data ? fmtINR(data.fees?.collected_minor ?? 0) : '—', ic: 'rupee',
-      onClick: () => go('perf', 'collection'), navLabel: 'Fees collected. Open Fee Collection' },
+      onClick: () => go('perf', 'collection'), navLabel: 'Fees collected. Open Fee Receipts' },
   ];
 
   return (

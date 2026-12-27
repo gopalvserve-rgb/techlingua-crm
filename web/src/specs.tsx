@@ -263,8 +263,12 @@ const APP_FULL: ModuleItem[] = [
       sub: 'Fees at a glance — invoiced, collected, outstanding and GST — by branch, vertical, course and payment mode.' } },
     { id: 'invoices', label: 'Fee Invoices', spec: { dyn: 'invoicesList',
       sub: 'GST tax invoices for enrolments (or one-off charges) with CGST/SGST or IGST, amount in words and a branded PDF.' } },
-    { id: 'collection', label: 'Fee Collection', spec: { dyn: 'feeCollection',
-      sub: 'Record fee payments — cash, UPI, card, cheque or online. Part payments allowed; a receipt PDF is generated automatically.' } },
+    // FB-2026-086 (client, 20 Dec 2026) — "first of all, it is a fee collection, rename it,
+    // fee receipts, this will be the fee receipt." The screen records receipts and the table on
+    // it has always been called Fee Receipt Records; the menu entry now says the same. The route
+    // id stays `collection`, so every saved link, dashboard card and bookmark still lands here.
+    { id: 'collection', label: 'Fee Receipts', spec: { dyn: 'feeCollection',
+      sub: 'Record and track fee receipts, collections and dues — cash, UPI, card, cheque or online. Part payments allowed; a receipt PDF is generated automatically.' } },
     { id: 'onlinepay', label: 'Online Payments', spec: { dyn: 'onlinePayments',
       sub: 'Send a Razorpay payment link for a fee or instalment. When the student pays, the payment and receipt are recorded automatically.' } },
     { id: 'plans', label: 'Payment Plans', spec: { dyn: 'paymentPlans',

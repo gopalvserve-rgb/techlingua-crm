@@ -440,7 +440,7 @@ export function PlanDetailModal({ id, onClose, onChanged }: { id: number; onClos
                       : <span className="sub">—</span>,
                   },
                 ]))} />
-              <div className="fhint" style={{ marginTop: 8 }}>Collect an installment above, or record a payment in Fee Collection — either way collections apply oldest-due first. Ageing is computed in IST on the Fee Dues screen.</div>
+              <div className="fhint" style={{ marginTop: 8 }}>Collect an installment above, or record a payment in Fee Receipts — either way collections apply oldest-due first. Ageing is computed in IST on the Fee Dues screen.</div>
             </>
           )}
         </div>

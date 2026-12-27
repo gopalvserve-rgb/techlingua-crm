@@ -14,7 +14,7 @@
  *   · no dues/ageing, no installment schedule, no refunds.
  */
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { LineChart } from './charts';
+import { DonutChart, LineChart } from './charts';
 import { CustomCourseName, CustomCourseOption, coursePayload, isCustomCourse, realCourseId } from './customcourse';
 import { api, getToken } from './api';
 import { useAuth } from './auth';
@@ -1208,7 +1208,7 @@ function EnrolmentEditModal({ initial, prefill, onClose, onSaved }: {
             <div className="fld">
               <label htmlFor="e-first">First payment (₹)</label>
               <input id="e-first" className="ainp" value={firstPayment} onChange={(e) => setFirstPayment(e.target.value)} placeholder="0.00" />
-              <div className="fhint">Intent. Record the money itself on Fee Collection.</div>
+              <div className="fhint">Intent. Record the money itself on Fee Receipts.</div>
             </div>
             <div className="fld">
               <label htmlFor="e-start">Start date</label>
@@ -1997,9 +1997,21 @@ export function FeeCollection() {
   fq.set('include_reversed', '1');   // reversed payments stay on record, struck through (4 Sep)
   const rangeKey = `${fq.toString()}`;
   const { data, reload } = useFetch<any[]>('/fees/receipts' + (fq.toString() ? `?${fq}` : ''), [rangeKey]);
+  /**
+   * FB-2026-086 — the summary now carries the SCREEN's filters (date range, search, payment
+   * mode as well as branch / vertical), because the Fresh / Due cards and the Collection Split
+   * donut below are counted from the same receipts the table shows. The four KPIs above them
+   * (MTD, Today, Outstanding, Receipts) are all-time / month-to-date by definition and the
+   * server leaves them alone. `split` is deliberately NOT sent: the two cards always show both
+   * halves, so clicking one never makes the other disappear.
+   */
   const sQs = new URLSearchParams();
   if (fBranches.length) sQs.set('branch_ids', fBranches.join(','));
   if (fVerticals.length) sQs.set('vertical_ids', fVerticals.join(','));
+  if (range.from) sQs.set('from', range.from);
+  if (range.to) sQs.set('to', range.to);
+  if (q) sQs.set('q', q);
+  if (mode) sQs.set('mode', mode);
   const summary = useFetch<any>(`/fees/summary?${sQs.toString()}`, [sQs.toString()]);
   const [modal, setModal] = useState(false);
   const rows = data ?? [];
@@ -2010,6 +2022,13 @@ export function FeeCollection() {
   const bump = () => { reload(); summary.reload(); };
 
   const total = (s?.by_mode ?? []).reduce((a: number, m: any) => a + m.total_minor, 0);
+  // FB-2026-086 — the Fresh / Due figures for the period on screen, and each one's share of it
+  // ("85.86% of total", as his mock-up writes it). Blank while the summary is still loading.
+  const per = s?.period;
+  const pctOfPeriod = (part?: number) => {
+    const g = per?.gross_minor ?? 0;
+    return g > 0 && part != null ? `${((part * 100) / g).toFixed(2)}% of total` : undefined;
+  };
 
   return (
     <>
@@ -2024,6 +2043,30 @@ export function FeeCollection() {
         { lab: 'Outstanding', val: s ? fmtINR(s.outstanding_minor) : '—', ic: 'clock' },
         { lab: 'Receipts', val: String(s?.receipts ?? 0), ic: 'doc' },
       ]} />
+      {/* FB-2026-086 — "this will change its card. According to the image, make it a card and
+          clickable that card. After clicking on it, we can filter it." His mock-up's Fresh
+          Collection / Due Fee Collection pair, with each one's share of the period's total and
+          its receipt count, and the Collection Split donut beside them — the same two blocks
+          Collection Reports already draws, fed from the same server rule. Clicking a card
+          filters THIS list to that card's receipts (he asked to filter, not to navigate away);
+          the chip in the filter row says so and clears it. */}
+      <Kpis cols={2} items={[
+        { lab: 'Fresh Collection', val: per ? fmtINR(per.fresh_minor) : '—', ic: 'students',
+          hint: `New admission / current term fee · ${per?.fresh_n ?? 0} receipt${per?.fresh_n === 1 ? '' : 's'}`,
+          tag: pctOfPeriod(per?.fresh_minor), onClick: () => setSplit(split === 'fresh' ? '' : 'fresh'),
+          navLabel: 'Fresh Collection — show only these receipts' },
+        { lab: 'Due Fee Collection', val: per ? fmtINR(per.due_minor) : '—', ic: 'clock',
+          hint: `Collection of pending (previous due) fees · ${per?.due_n ?? 0} receipt${per?.due_n === 1 ? '' : 's'}`,
+          tag: pctOfPeriod(per?.due_minor), onClick: () => setSplit(split === 'due' ? '' : 'due'),
+          navLabel: 'Due Fee Collection — show only these receipts' },
+      ]} />
+      <div className="card" style={{ marginBottom: 12 }}>
+        <div className="card-head"><h3><Ic k="rupee" />Collection Split</h3></div>
+        <div className="card-pad">
+          <DonutChart ariaLabel="Collection split — fresh against due fee collection" fmt={fmtINR}
+            data={[{ label: 'Fresh Collection', value: per?.fresh_minor ?? 0 }, { label: 'Due Fee Collection', value: per?.due_minor ?? 0 }]} />
+        </div>
+      </div>
       <div className="filters" style={{ marginBottom: 12 }}>
         {/* FB-2026-086 — "then you can put a search option here." Receipt number, student name
             and the payment reference, the same four columns the endpoint already searched. */}

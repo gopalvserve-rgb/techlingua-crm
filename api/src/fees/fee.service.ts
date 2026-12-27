@@ -189,8 +189,27 @@ export class FeeService {
     );
   }
 
-  /** The Fee Collection screen's KPIs + the by-mode donut. */
-  async summary(scope: ResolvedScope, f: { branch_ids?: number[]; vertical_ids?: number[] } = {}) {
+  /**
+   * The Fee Receipts screen's KPIs + the by-mode donut.
+   *
+   * FB-2026-086 (Md Alam, 20 Dec 2026, with his own mock-up) — "this will change its card.
+   * According to the image, make it a card and clickable that card." His mock-up puts the
+   * **Fresh Collection / Due Fee Collection** pair and the **Collection Split** donut on this
+   * screen, the way Collection Reports already draws them. That pair is the `period` block
+   * below, and unlike the four KPIs above it (which are MTD / today / all-time by their own
+   * definition) it honours **every filter on the screen** — date range, search, payment mode,
+   * branch and vertical — because the cards sit directly above the rows they are counted from
+   * and a card that disagreed with the list underneath it would be worse than no card.
+   *
+   * Fresh / Due is the client's own rule (24 Dec): the enrolment's FIRST surviving receipt is
+   * Fresh, every later one is Due Fee Collection. The "first" is decided over the enrolment's
+   * whole history, never inside the date window — the same lateral `list()` uses for `split`,
+   * and the same one `revenue.service.ts` uses, so the two screens can never disagree.
+   */
+  async summary(scope: ResolvedScope, f: {
+    branch_ids?: number[]; vertical_ids?: number[];
+    from?: string; to?: string; q?: string; mode?: string;
+  } = {}) {
     const params: unknown[] = [];
     const scopeW = [this.resolver.buildScopeWhere(scope, RECEIPT_SCOPE_COLS, params)];
     if (f.branch_ids?.length) { params.push(f.branch_ids); scopeW.push(`fr.branch_id = ANY($${params.length}::bigint[])`); }
@@ -232,12 +251,55 @@ export class FeeService {
         WHERE e.deleted_at IS NULL AND e.status = 'active' AND ${wOut}`,
       pOut,
     );
+    // FB-2026-086 — the Fresh / Due pair and the donut, over EXACTLY the receipts the list below
+    // is showing. The WHERE is built the same way `list()` builds its own, clause for clause, so
+    // the cards and the rows are always counted from the same set.
+    const pp: unknown[] = [];
+    const pw = [`fr.deleted_at IS NULL`, this.resolver.buildScopeWhere(scope, RECEIPT_SCOPE_COLS, pp)];
+    if (f.branch_ids?.length) { pp.push(f.branch_ids); pw.push(`fr.branch_id = ANY($${pp.length}::bigint[])`); }
+    if (f.vertical_ids?.length) { pp.push(f.vertical_ids); pw.push(`fr.vertical_id = ANY($${pp.length}::bigint[])`); }
+    if (f.mode) { pp.push(f.mode); pw.push(`fr.mode = $${pp.length}::varchar`); }
+    // DEF-DR-02: a malformed date is a 400, never a 500 — the same guard `list()` uses.
+    const pdr = assertDateRange(f.from, f.to);
+    if (pdr.from) { pp.push(pdr.from); pw.push(`fr.received_at >= $${pp.length}::timestamptz`); }
+    if (pdr.to) { pp.push(pdr.to); pw.push(`fr.received_at < ($${pp.length}::date + 1)`); }
+    if (f.q) {
+      pp.push(`%${f.q}%`);
+      pw.push(`(fr.receipt_no ILIKE $${pp.length} OR l.full_name ILIKE $${pp.length}`
+        + ` OR sp.full_name ILIKE $${pp.length} OR fr.reference ILIKE $${pp.length})`);
+    }
+    const period = await this.db.one<any>(
+      `SELECT COALESCE(sum(fr.amount_minor), 0) AS gross_minor, count(*) AS receipts_n,
+              COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.id = fx.first_id), 0) AS fresh_minor,
+              count(*) FILTER (WHERE fr.id = fx.first_id) AS fresh_n,
+              COALESCE(sum(fr.amount_minor) FILTER (WHERE fr.id IS DISTINCT FROM fx.first_id), 0) AS due_minor,
+              count(*) FILTER (WHERE fr.id IS DISTINCT FROM fx.first_id) AS due_n
+         FROM fee_receipt fr
+         JOIN enrolment e ON e.id = fr.enrolment_id
+         LEFT JOIN lead l ON l.id = e.lead_id
+         LEFT JOIN student sp ON sp.id = e.student_profile_id
+         LEFT JOIN LATERAL (
+           SELECT f2.id AS first_id FROM fee_receipt f2
+            WHERE f2.enrolment_id = fr.enrolment_id AND f2.deleted_at IS NULL
+            ORDER BY f2.received_at ASC, f2.id ASC LIMIT 1) fx ON TRUE
+        WHERE ${pw.join(' AND ')}`,
+      pp,
+    );
+
     return {
       mtd_minor: Number(r?.mtd_minor ?? 0),
       today_minor: Number(r?.today_minor ?? 0),
       receipts: Number(r?.receipts ?? 0),
       outstanding_minor: Number(out?.outstanding_minor ?? 0),
       by_mode: byMode.map((m) => ({ mode: m.mode, label: MODE_LABELS[m.mode] ?? m.mode, total_minor: Number(m.total_minor), n: Number(m.n) })),
+      period: {
+        gross_minor: Number(period?.gross_minor ?? 0),
+        receipts_n: Number(period?.receipts_n ?? 0),
+        fresh_minor: Number(period?.fresh_minor ?? 0),
+        fresh_n: Number(period?.fresh_n ?? 0),
+        due_minor: Number(period?.due_minor ?? 0),
+        due_n: Number(period?.due_n ?? 0),
+      },
     };
   }
 

@@ -35,6 +35,9 @@ export class FeeController {
   summary(@CurrentScope() scope: ResolvedScope, @Query() q: any) {
     return this.svc.summary(scope, {
       branch_ids: many(q?.branch_ids ?? q?.branch_id), vertical_ids: many(q?.vertical_ids ?? q?.vertical_id),
+      // FB-2026-086 — the Fresh / Due cards and the donut sit above the list, so they take the
+      // same filters the list takes. Everything above (MTD / today / outstanding) ignores them.
+      from: q?.from, to: q?.to, q: q?.q, mode: q?.mode,
     });
   }
 
