@@ -126,17 +126,38 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
     y += fs + 6;
   };
   /** label : value grid, `cols` columns, skipping empty values */
-  const grid = (pairs: Array<[string, string]>, cols: number) => {
+  /**
+   * FB-2026-094 (Md Alam, 27 Dec 2026 21:45 UTC, on the Additional Details window that shipped
+   * that morning) — "in additional feild whole written matter is not showing it is showing ….
+   * in last i think all matter is not fit in same box its going outside. so you can wrap the
+   * word in same box to print correctly."
+   *
+   * Every label/value pair on the invoice — the invoice fields, the student fields, the payment
+   * details and his own Additional Details — was printed with `PdfPage.clip`, so a value wider
+   * than its column lost its tail to an ellipsis. He may type up to 300 characters into a detail
+   * (the Builder's own cap) and his first one was cut off after about a line.
+   *
+   * The value WRAPS now, over as many lines as the section allows, and the row grows to the
+   * tallest cell on it. A value that already fits is laid out exactly as before — same baseline,
+   * same row height — so nothing else on any invoice moves. It is the same fix as FB-2026-089(a)
+   * one section down: that one wrapped the Fee Description, this one wraps the pairs.
+   */
+  const grid = (pairs: Array<[string, string]>, cols: number, maxLines = 4) => {
     const shown = pairs.filter(([, v]) => v && v.trim());
     if (!shown.length) return;
     const cw = W / cols;
-    const rowH = fs * 2.4;
+    const lineH = fs * 1.2;
     for (let i = 0; i < shown.length; i += cols) {
+      const cells = shown.slice(i, i + cols)
+        .map(([k, v]) => ({ k, lines: PdfPage.wrap(v, cw - 10, fs, maxLines, 'Helvetica-Bold') }));
+      const tallest = Math.max(1, ...cells.map((c) => c.lines.length));
+      const rowH = fs * 2.4 + (tallest - 1) * lineH;
       ensure(rowH);
-      shown.slice(i, i + cols).forEach(([k, v], j) => {
+      cells.forEach((c, j) => {
         const x = M + j * cw;
-        p.text(k, x, y + fs - 1, { size: fs - 1.5, color: MUTED });
-        p.text(PdfPage.clip(v, cw - 10, fs, 'Helvetica-Bold'), x, y + fs * 2.05, { size: fs, font: 'Helvetica-Bold', color: INK });
+        p.text(c.k, x, y + fs - 1, { size: fs - 1.5, color: MUTED });
+        let ly = y + fs * 2.05;
+        for (const ln of c.lines) { p.text(ln, x, ly, { size: fs, font: 'Helvetica-Bold', color: INK }); ly += lineH; }
       });
       y += rowH;
     }
@@ -523,7 +544,9 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       const rows = cfg.custom_fields.filter((c) => c.visible).map((c) => [c.label, fill(c.value)] as [string, string]);
       if (!rows.some(([, v]) => v)) return;
       sectionTitle(cfg.sections.find((s) => s.key === 'custom')?.title ?? '');
-      grid(rows, 3); y += gap - 4;
+      // FB-2026-094 — a detail may be 300 characters (the Builder's cap). Three to a row, and
+      // enough lines under each one that the longest he can type still reaches the page whole.
+      grid(rows, 3, 12); y += gap - 4;
     },
     notes_terms: () => {
       para('Notes', data.notes);
