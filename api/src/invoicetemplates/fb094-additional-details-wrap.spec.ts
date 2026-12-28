@@ -110,3 +110,82 @@ describe('FB-2026-094 — the rest of the invoice is untouched', () => {
     expect(shown).not.toContain('Commitment');
   });
 });
+
+/**
+ * Found by the LIVE verification of this very fix, on his "Insta Invoice VKP" design: the page
+ * still carried one "..." — "A 11 2nd Floor Metro Pillar no. 631, VikasPuri New Delhi...". The
+ * seller address in the header was clipped in exactly the same way as the detail was, so it is
+ * fixed in the same round.
+ *
+ * WHY HIS COLUMN IS NARROW ENOUGH TO CUT A 64-CHARACTER ADDRESS, and the stock one is not (the
+ * 25 Dec lesson — reproduce the config the CLIENT uses): both of his published designs are
+ * `title_align: 'right'`, which reserves a strip for the title block, AND carry a logo (255x70
+ * on BCL, 180x140 on Insta), which takes its width off the institute column again. What is left
+ * for the address is about 180pt. `defaultConfig()` has no logo at all, so the same address fits
+ * and nothing is ever cut — which is exactly why the first version of these tests passed on the
+ * unfixed renderer. The first test below pins the real condition at that real width; the render
+ * tests use an address long enough to overflow even the stock column.
+ */
+describe('FB-2026-094 — the header address wraps as well', () => {
+  /** His own seller address, as `gst_invoice.seller_address` holds it. */
+  const HIS_ADDRESS = 'A 11 2nd Floor Metro Pillar no. 631, VikasPuri New Delhi 110018.';
+  /** What his institute column is left with after a right-hand title strip and a 180pt logo. */
+  const HIS_COL = 181;
+  const HEADER_SIZE = 8;              // fs - 1, the size the contact lines are drawn at
+
+  const withAddress = (addr: string, align: 'left' | 'right' | 'center' = 'left') => {
+    const cfg: any = defaultConfig();
+    cfg.branding.address = addr;
+    cfg.branding.institute_align = align;
+    cfg.branding.title_align = 'right';     // both of his designs
+    return cfg;
+  };
+
+  it('SANITY: at HIS column width his address really was being cut — and now wraps whole', () => {
+    expect(PdfPage.clip(HIS_ADDRESS, HIS_COL, HEADER_SIZE)).toMatch(/\.\.\.$/);
+    const lines = PdfPage.wrap(HIS_ADDRESS, HIS_COL, HEADER_SIZE, 2);
+    expect(lines.length).toBe(2);
+    expect(lines.join(' ')).toBe(HIS_ADDRESS);
+    expect(lines.join(' ')).not.toContain('...');
+  });
+
+  /** Long enough to overflow even the stock column, which has no logo narrowing it. */
+  const LONG_ADDRESS = 'A 11 2nd Floor Metro Pillar no. 631, VikasPuri New Delhi 110018, '
+    + 'opposite the Vikaspuri district centre, near the Janakpuri West metro station';
+
+  it('SANITY: the long address really does overflow the column it is drawn in', () => {
+    const shown = textsOf(withAddress(LONG_ADDRESS));
+    expect(shown.filter((t) => t.startsWith('A 11')).length).toBe(1);
+    expect(shown.join(' ')).toContain('Metro Pillar');
+  });
+
+  it('prints the whole address instead of cutting it at "New Delhi..."', () => {
+    const texts = textsOf(withAddress(LONG_ADDRESS));
+    expect(texts.filter((t) => t.endsWith('...'))).toEqual([]);
+    const page = texts.join(' ').replace(/\s+/g, ' ');
+    for (const w of LONG_ADDRESS.replace(/,/g, '').split(' ')) expect(page).toContain(w);
+  });
+
+  it('it really wraps — the address arrives as more than one printed line', () => {
+    const texts = textsOf(withAddress(LONG_ADDRESS));
+    const parts = texts.filter((t) => LONG_ADDRESS.includes(t.trim()) && t.trim().length > 4);
+    expect(parts.length).toBeGreaterThan(1);
+  });
+
+  it('wraps on every institute alignment, and the header still fits its band', () => {
+    for (const align of ['left', 'right', 'center'] as const) {
+      const texts = textsOf(withAddress(LONG_ADDRESS, align));
+      expect(texts.filter((t) => t.endsWith('...'))).toEqual([]);
+      expect(texts.join(' ')).toContain('Metro Pillar');
+    }
+  });
+
+  it('a short address is laid out exactly as before — one line, nothing moved', () => {
+    expect(textsOf(withAddress('Vikaspuri, New Delhi'))).toContain('Vikaspuri, New Delhi');
+  });
+
+  it('an absurdly long address cannot run the header off the page (two lines at most)', () => {
+    const silly = 'Road '.repeat(80).trim();
+    expect(textsOf(withAddress(silly)).filter((t) => t.startsWith('Road')).length).toBeLessThanOrEqual(2);
+  });
+});

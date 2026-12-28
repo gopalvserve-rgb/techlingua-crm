@@ -255,7 +255,18 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
         ? measureImg(b.logo, Math.min(b.logo_w, colW), b.logo_h)
         : { w: 0, h: 0 };
 
-      const textH = 27 + infoLines.length * (fs + 1.5);
+      /**
+       * FB-2026-094 (28 Dec 2026) — the header's own lines wrap too. The live verification of
+       * the Additional Details fix found the Insta Vikaspuri design still printing
+       * "A 11 2nd Floor Metro Pillar no. 631, VikasPuri New Delhi..." — the seller address is
+       * longer than the institute column and was `clip`ped exactly like the detail was. It is
+       * the same complaint one block higher up the page, so it is the same fix: the line wraps
+       * (over at most two lines, so a long address cannot run the header away) and the band is
+       * measured from the WRAPPED count, which is what FB-2026-081 made it measure for.
+       */
+      const twPre = logo.w && iAlign !== 'center' ? Math.max(60, colW - logo.w - 12) : colW;
+      const infoWrapped = infoLines.flatMap((l) => PdfPage.wrap(l, twPre, fs - 1, 2));
+      const textH = 27 + infoWrapped.length * (fs + 1.5);
       const blockH = iAlign === 'center' && logo.h
         ? logo.h + 6 + textH
         : Math.max(logo.h, textH);
@@ -280,7 +291,7 @@ export function renderInvoiceTemplate(cfg: InvoiceTemplateConfig, data: InvoiceT
       }
       p.text(PdfPage.clip(name, tw, 16, 'Helvetica-Bold'), x, ty + 14, { size: 16, font: 'Helvetica-Bold', color: tc, align: iAlign, width: tw });
       let ly = ty + 27;
-      for (const l of infoLines) { p.text(PdfPage.clip(l, tw, fs - 1), x, ly, { size: fs - 1, color: sub, align: iAlign, width: tw }); ly += fs + 1.5; }
+      for (const l of infoWrapped) { p.text(l, x, ly, { size: fs - 1, color: sub, align: iAlign, width: tw }); ly += fs + 1.5; }
       // title block - in the reserved right-hand strip, or on its own row under the header
       if (tAlign === 'right') {
         const tx = PW - M - reserve; const titleY = hy + 14;
