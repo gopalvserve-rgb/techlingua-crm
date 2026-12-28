@@ -60,6 +60,13 @@ const param = (url: string, k: string) => new URLSearchParams(url.split('?')[1] 
  * donut's legend, which names both halves too — the card and the legend sit on the same screen
  * by design, and a helper that matched either would be testing whichever came first.
  */
+/**
+ * "The split cards have rendered." It used to be written as "more than the four KPI tiles at the
+ * top", which stopped being true on 28 Dec: FB-2026-086 was re-opened with "today and outstanding
+ * card … ise remove kar do", so the row above these two is now TWO tiles, not four, and the wait
+ * counted 4 and gave up. It waits on the card it is actually waiting for.
+ */
+const freshIsDrawn = () => Array.from(document.querySelectorAll('.kpi .lab')).some((n) => n.textContent === 'Fresh Collection');
 const card = (label: string) => {
   const labs = Array.from(document.querySelectorAll('.kpi .lab'))
     .filter((n) => n.textContent === label);
@@ -78,7 +85,7 @@ describe('FB-2026-086 — SANITY: these checks can see what they claim to check'
 
   it('a card this spec cannot find would fail, not pass silently', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     expect(() => card('Collection by rainfall')).toThrow();
   });
 });
@@ -104,14 +111,14 @@ describe('FB-2026-086 — the menu entry is Fee Receipts, not Fee Collection', (
 describe('FB-2026-086 — the Fresh / Due cards from his mock-up', () => {
   it('both cards are on the screen, with the amounts', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     expect(card('Fresh Collection').textContent).toContain('2,43,350');
     expect(card('Due Fee Collection').textContent).toContain('40,000');
   });
 
   it('each one carries its share of the total, as his mock-up writes it', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     // 2,43,350 / 2,83,350 and 40,000 / 2,83,350, to his mock-up's two decimal places
     expect(card('Fresh Collection').textContent).toContain('85.88% of total');
     expect(card('Due Fee Collection').textContent).toContain('14.12% of total');
@@ -119,21 +126,21 @@ describe('FB-2026-086 — the Fresh / Due cards from his mock-up', () => {
 
   it('and its receipt count — 45 and 7, the two numbers under his cards', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     expect(card('Fresh Collection').textContent).toMatch(/45 receipts/);
     expect(card('Due Fee Collection').textContent).toMatch(/7 receipts/);
   });
 
   it('they say in plain words what each half is', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     expect(card('Fresh Collection').textContent).toMatch(/new admission/i);
     expect(card('Due Fee Collection').textContent).toMatch(/pending \(previous due\) fees/i);
   });
 
   it('the Collection Split donut is there, with both halves named', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     const donut = screen.getByLabelText(/Collection split/i);
     expect(donut.textContent).toContain('Fresh Collection');
     expect(donut.textContent).toContain('Due Fee Collection');
@@ -142,7 +149,7 @@ describe('FB-2026-086 — the Fresh / Due cards from his mock-up', () => {
   it('an empty period renders the cards at zero rather than blowing up', async () => {
     (SUMMARY as any).period = { gross_minor: 0, receipts_n: 0, fresh_minor: 0, fresh_n: 0, due_minor: 0, due_n: 0 };
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     expect(card('Fresh Collection').textContent).toMatch(/0 receipts/);
     expect(card('Fresh Collection').textContent).not.toContain('% of total');  // no 0/0
     (SUMMARY as any).period = { gross_minor: 28_335_000, receipts_n: 52, fresh_minor: 24_335_000, fresh_n: 45, due_minor: 4_000_000, due_n: 7 };
@@ -152,7 +159,7 @@ describe('FB-2026-086 — the Fresh / Due cards from his mock-up', () => {
 describe('FB-2026-086 — "make it clickable … after clicking on it, we can filter it"', () => {
   it('both cards are real buttons, reachable from the keyboard', async () => {
     render(<FeeCollection />);
-    await waitFor(() => expect(document.querySelectorAll('.kpi').length).toBeGreaterThan(4));
+    await waitFor(() => expect(freshIsDrawn()).toBe(true));
     for (const lab of ['Fresh Collection', 'Due Fee Collection']) {
       expect(card(lab).getAttribute('role')).toBe('button');
       expect(card(lab).getAttribute('tabindex')).toBe('0');

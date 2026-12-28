@@ -1959,6 +1959,23 @@ export const PAYMENT_MODES: Array<{ key: string; label: string }> = [
   { key: 'cheque', label: 'Cheque' }, { key: 'online', label: 'Online transfer' },
 ];
 
+/**
+ * FB-2026-086 RE-OPENED (27 Dec 2026) — "date filter bhi ispe apply ho". The two cards above the
+ * Fee Receipts list are counted over the chosen date range, so each one says in words which range
+ * that is. A day arrives as yyyy-mm-dd (the input's own format) and is read in India as dd-mm-yyyy.
+ */
+export function periodWords(range: { from?: string; to?: string }): string {
+  const day = (v?: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v ?? '').trim());
+    return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+  };
+  const a = day(range.from); const b = day(range.to);
+  if (a && b) return a === b ? a : `${a} to ${b}`;
+  if (a) return `From ${a}`;
+  if (b) return `Up to ${b}`;
+  return 'All time';
+}
+
 export function FeeCollection() {
   const { can } = useAuth();
   const ref = useRef_();
@@ -2037,11 +2054,20 @@ export function FeeCollection() {
           <button className="btn primary" onClick={() => setModal(true)}><Ic k="plus" />Record payment</button>
         </div>
       )}
-      <Kpis items={[
-        { lab: 'Collected (MTD)', val: s ? fmtINR(s.mtd_minor) : '—', ic: 'rupee' },
-        { lab: 'Today', val: s ? fmtINR(s.today_minor) : '—', ic: 'rupee' },
-        { lab: 'Outstanding', val: s ? fmtINR(s.outstanding_minor) : '—', ic: 'clock' },
-        { lab: 'Receipts', val: String(s?.receipts ?? 0), ic: 'doc' },
+      {/* FB-2026-086 RE-OPENED (27 Dec 2026) — "image me today and outstanding card nhi hai ise
+          remove kar do aap iski jarurat nhai hai and reciepts card ko clickable bana do and date
+          filter bhi ispe apply ho ye set kar do aap."
+          His mock-up has neither a Today card nor an Outstanding card, so both are gone. The two
+          that stay are counted over the FILTERS ON SCREEN — the date range, the search and the
+          payment mode as well as branch / vertical — not month-to-date and not all-time, which
+          is what made them disagree with the list under them. `period` is the same block the
+          Fresh / Due cards and the donut are drawn from, so all five figures are one set of
+          receipts. The Receipts card is clickable: it clears a Fresh / Due narrowing and puts the
+          whole period back on the list. */}
+      <Kpis cols={2} items={[
+        { lab: 'Collected', val: per ? fmtINR(per.gross_minor) : '—', ic: 'rupee', hint: periodWords(range) },
+        { lab: 'Receipts', val: per ? String(per.receipts_n) : '—', ic: 'doc', hint: periodWords(range),
+          onClick: () => setSplit(''), navLabel: 'Receipts — show every receipt in this period' },
       ]} />
       {/* FB-2026-086 — "this will change its card. According to the image, make it a card and
           clickable that card. After clicking on it, we can filter it." His mock-up's Fresh
