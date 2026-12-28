@@ -50,6 +50,52 @@ const fy = (v: unknown): string => {
 const sumByFeeType = (items: InvoiceTplItem[], feeType: string): number | null =>
   items.filter((i) => i.fee_type === feeType).reduce((s, i) => s + i.taxable_minor, 0) || null;
 
+/**
+ * FB-2026-095 / FB-2026-090 (Md Alam, 27 Dec 2026) — **a single discount over several course
+ * levels is NOT spread across the lines; it is shown once, in the calculation summary.**
+ *
+ *   "if single discount for whole level then there are no any need to distribute and ratio of
+ *    discount to level wise. single discount shows in 'Calculation summary' discount field only
+ *    you can check and see invoice builder where is this"
+ *
+ * His SPE-003 is one ₹5,000 discount over Spanish A2 (₹10,500) and Spanish B1 (₹12,500), with
+ * nothing written per level. `enrolmentDefaultItems` spread it by fee — ₹2,282.60 and ₹2,717.40 —
+ * two figures that appear nowhere in his Level History and that he has now asked twice to be rid
+ * of. Where the enrolment DOES record a discount per level (`discount_scope: 'level'`, the rows
+ * adding up), each line keeps its own and nothing here applies: that is the FB-2026-090 fix of
+ * 26 Dec and it is what he asked for.
+ *
+ * This is PRESENTATION ONLY. Not one stored figure moves: the invoice's lines, its taxable value,
+ * its tax and its grand total are exactly what they were, and nothing is re-issued. The lines are
+ * printed at their own level fee, the Discount column on them is empty, and the one discount is
+ * the Discount row of the summary (which has always held `gst_invoice.discount_minor`, the whole
+ * ₹5,000) — so Subtotal − Discount = Taxable Amount reads straight down the page.
+ *
+ * TRUE only when the lines are EXACTLY the pro-rata split this codebase computes, so a discount
+ * a human typed on one line is never silently blanked — and only where no GST is charged, since
+ * a line's tax is worked out on its discounted value and a line printed at its full fee would
+ * contradict its own CGST/SGST figures.
+ */
+export function isApportionedOverallDiscount(
+  items: Array<{ rate_minor: number; qty: number; discount_minor: number; gst_pct: number }>,
+  levelFees: number[],
+  enrolmentDiscountMinor: number,
+): boolean {
+  if (!(enrolmentDiscountMinor > 0) || levelFees.length < 2) return false;
+  const grossSum = levelFees.reduce((a, b) => a + b, 0);
+  if (grossSum <= 0 || items.length < levelFees.length) return false;
+  const lines = items.slice(0, levelFees.length);
+  // the first lines must BE the level lines: same fee, in the same order
+  if (!lines.every((it, i) => it.rate_minor * it.qty === levelFees[i])) return false;
+  // anything after them (the exam fee line) carries no discount of its own
+  if (items.slice(levelFees.length).some((it) => it.discount_minor > 0)) return false;
+  // …and their discounts are exactly the split enrolmentDefaultItems() computes
+  const cuts = levelFees.map((f) => Math.floor((enrolmentDiscountMinor * f) / grossSum));
+  cuts[cuts.length - 1] += enrolmentDiscountMinor - cuts.reduce((a, b) => a + b, 0);
+  if (!lines.every((it, i) => it.discount_minor === cuts[i])) return false;
+  return items.every((it) => Number(it.gst_pct) === 0);
+}
+
 const MODES: Record<string, string> = { cash: 'Cash', upi: 'UPI', card: 'Card', cheque: 'Cheque', bank: 'Bank transfer', neft: 'NEFT', online: 'Online', razorpay: 'Online' };
 
 /** Build the data from a loaded invoice (InvoiceService.get) + its enrolment context. */
@@ -57,6 +103,7 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
   const eid = gi.enrolment_id ? Number(gi.enrolment_id) : null;
   const e = eid ? await db.one(
     `SELECT e.id, e.enrolment_no, e.net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor, e.branch_id, e.vertical_id,
+            COALESCE(e.discount_minor, 0) AS discount_minor, COALESCE(e.discount_scope, 'overall') AS discount_scope,
             c.name AS course_name,
             (SELECT string_agg(COALESCE(NULLIF(el.label, ''), el.code), ', ' ORDER BY el.ordering, el.id) FROM enrolment_level el WHERE el.enrolment_id = e.id) AS level_name,
             COALESCE(sp.full_name, l.full_name) AS student_name, COALESCE(sp.phone, l.phone) AS phone, COALESCE(sp.email, l.email) AS email,
@@ -123,6 +170,31 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
       total_minor: Number(it.total_minor ?? 0),
     };
   });
+  /**
+   * FB-2026-095 / FB-2026-090 (27 Dec 2026) — one discount over several levels is shown ONCE, in
+   * the calculation summary, not split across the level lines. See isApportionedOverallDiscount:
+   * only our own pro-rata split is undone, only where no GST is charged, and not one stored
+   * figure changes — the lines print at their own level fee and the Discount column is left empty.
+   */
+  const levels: any[] = eid ? await db.query(
+    `SELECT el.fee_minor, el.discount_minor FROM enrolment_level el
+      WHERE el.enrolment_id = $1::bigint ORDER BY el.ordering, el.id`, [eid]) : [];
+  const levelFees = levels.map((l) => Math.trunc(Number(l.fee_minor ?? 0)));
+  /**
+   * The SAME test `enrolmentDefaultItems` makes when it decides whose discount the lines carry:
+   * a discount is per level only when the enrolment says so AND the level rows add up to it.
+   * His SPE-003 is `discount_scope: 'level'` with nothing written against either level, which
+   * is exactly the case that got the pro-rata split and the two figures he objected to.
+   */
+  const ownSum = levels.reduce((a, l) => a + Math.trunc(Number(l.discount_minor ?? 0)), 0);
+  const perLevelDiscount = String(e?.discount_scope ?? 'overall') === 'level'
+    && ownSum > 0 && ownSum === Number(e?.discount_minor ?? 0);
+  if (!perLevelDiscount && isApportionedOverallDiscount(items, levelFees, Number(e?.discount_minor ?? 0))) {
+    for (const it of items) {
+      const gross = it.rate_minor * it.qty;
+      it.discount_minor = 0; it.taxable_minor = gross; it.total_minor = gross;
+    }
+  }
   const subtotal = items.reduce((s, it) => s + it.rate_minor * it.qty, 0);
   const total = Number(gi.total_minor ?? 0);
   const paid = e ? Number(e.paid_minor) : 0;
