@@ -1478,6 +1478,26 @@ function QuickContact() {
  * renders bare in unit tests, with no Router; an empty search yields exactly the old defaults.
  */
 /**
+ * FB-2026-098 (Md Alam, 28 Dec 2026, Student & Academic Administration › Courses, 160 s):
+ * "in any module, this filter is not working — branch, Vikaspuri … as soon as you select the
+ * branch, the pipeline is not showing this vertical. The vertical is not working in your filter.
+ * You have to check this filter in the entire module once."
+ *
+ * Every branch › vertical › pipeline cascade in the app is written the same way —
+ * `fBranches.includes(Number(v.branch_id))` — and `ref.branches` carries the ids as Postgres
+ * sends them, which for a `bigint` is the STRING "40". FB-2026-070 stopped FilterMulti coercing
+ * what it hands back (rightly: the Payment status and Ageing filters pick words, and
+ * Number('Paid') is NaN), so the branch filter started reporting `["40"]` and `["40"].includes(40)`
+ * is false — every dependent dropdown went empty, on every screen at once.
+ *
+ * A numeric-looking id goes back as a number, anything else is left exactly as it came, so both
+ * kinds of filter keep working and the cascades do not each need their own fix.
+ */
+export function numericIds(ids: Array<number | string>): number[] {
+  return ids.map((v) => (typeof v === 'string' && /^-?\d+$/.test(v.trim()) ? Number(v) : v)) as number[];
+}
+
+/**
  * Multi-select filter control (client, Aug 2026): every Leads-list filter now accepts MULTIPLE
  * values (OR within a filter; different filters still AND together). Reuses the SAME searchable
  * multi-select behind the campaign agent pool / user-access picker (UserPicker in generic
@@ -1496,7 +1516,7 @@ export function FilterMulti({ label, icon, value, options, onChange, testid }: {
   return (
     <div className="fmulti" data-testid={testid ?? `fm-${label.toLowerCase()}`}>
       <span className="fmulti-lbl"><Ic k={icon} />{label}</span>
-      <UserPicker multiple value={value} onChange={onChange} options={opts} hideBranch
+      <UserPicker multiple value={value} onChange={(ids) => onChange(numericIds(ids))} options={opts} hideBranch
         placeholder={value.length ? '' : `All ${label.toLowerCase()}`} />
     </div>
   );
