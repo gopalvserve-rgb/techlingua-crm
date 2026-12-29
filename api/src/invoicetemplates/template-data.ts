@@ -46,9 +46,18 @@ const fy = (v: unknown): string => {
   const y = ist.getUTCFullYear(); const start = ist.getUTCMonth() >= 3 ? y : y - 1;
   return `${start}-${String((start + 1) % 100).padStart(2, '0')}`;
 };
-/** The taxable value of every line of one fee type — null (so the row is skipped) when there is none. */
-const sumByFeeType = (items: InvoiceTplItem[], feeType: string): number | null =>
-  items.filter((i) => i.fee_type === feeType).reduce((s, i) => s + i.taxable_minor, 0) || null;
+/**
+ * The taxable value of every line of one fee type — null (so the row is skipped) when there is
+ * none. The fee-type summary rows (Course Fee, Exam Fee, Additional Charges) are sums of the lines'
+ * TAXABLE value, so Course Fee + Exam Fee = Taxable Amount.
+ *
+ * FB-2026-099 — the taxable values come in as their own array rather than off the items,
+ * because the overall-discount rewrite further down changes what a line PRINTS (its own fee,
+ * an empty Discount column) without changing what it is worth. Summing the items after that
+ * rewrite gave his "Net Course Fee" row the GROSS fee.
+ */
+const sumByFeeType = (items: InvoiceTplItem[], taxable: number[], feeType: string): number | null =>
+  items.reduce((s, it, i) => s + (it.fee_type === feeType ? taxable[i] : 0), 0) || null;
 
 /**
  * FB-2026-095 / FB-2026-090 (Md Alam, 27 Dec 2026) — **a single discount over several course
@@ -189,6 +198,19 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
   const ownSum = levels.reduce((a, l) => a + Math.trunc(Number(l.discount_minor ?? 0)), 0);
   const perLevelDiscount = String(e?.discount_scope ?? 'overall') === 'level'
     && ownSum > 0 && ownSum === Number(e?.discount_minor ?? 0);
+  /**
+   * FB-2026-099 (Md Alam, 28 Dec 2026, two screenshots of his own invoices): "if discount is
+   * level wise then calculation summary ke discount me correct aa raha hai and net course fee
+   * correct aa raha hai … but yahi agr pure enrollment pe ek hi discount diya gya hai to iska
+   * amount calculation summary me galat aa raha hai … total course fee and net course fee same
+   * hi aa rha hai."
+   *
+   * Both of his designs print the `course_fee` row under the name "NET COURSE FEE", and that row
+   * is a sum of the lines' taxable value. The rewrite below is PRESENTATION ONLY, so the real
+   * taxable values are taken before it: his SPE-003 printed Total Course Fee 23,000 / Discount
+   * - 5,000 / Net Course Fee 23,000, and the last of those three is 18,000.
+   */
+  const lineTaxable = items.map((it) => it.taxable_minor);
   if (!perLevelDiscount && isApportionedOverallDiscount(items, levelFees, Number(e?.discount_minor ?? 0))) {
     for (const it of items) {
       const gross = it.rate_minor * it.qty;
@@ -233,8 +255,8 @@ export async function loadInvoiceTplData(db: { one: (sql: string, p?: unknown[])
       subtotal, registration_fee: null, admission_fee: null,
       // FB-2026-084(c) — the exam fee is a line of its own on the invoice, so it is a line of its
       // own in the summary. Both are the TAXABLE value, so Course Fee + Exam Fee = Taxable Amount.
-      course_fee: sumByFeeType(items, 'Course fee'), exam_fee: sumByFeeType(items, 'Exam fee'),
-      additional_charges: items.filter((i) => !['Course fee', 'Exam fee'].includes(i.fee_type)).reduce((s, i) => s + i.taxable_minor, 0) || null,
+      course_fee: sumByFeeType(items, lineTaxable, 'Course fee'), exam_fee: sumByFeeType(items, lineTaxable, 'Exam fee'),
+      additional_charges: items.reduce((s, it, i) => s + (['Course fee', 'Exam fee'].includes(it.fee_type) ? 0 : lineTaxable[i]), 0) || null,
       discount: Number(gi.discount_minor ?? 0), coupon_discount: null, taxable: Number(gi.taxable_minor ?? 0),
       cgst: Number(gi.cgst_minor ?? 0), sgst: Number(gi.sgst_minor ?? 0), igst: Number(gi.igst_minor ?? 0), round_off: Number(gi.round_off_minor ?? 0),
       grand_total: total, amount_paid: e ? paid : null, previous_balance: null, outstanding: e ? outstanding : null,
