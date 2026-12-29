@@ -210,8 +210,8 @@ export function CollectionReportsScreen() {
         {/* FB-2026-085 — "here you have to put search option, date wise." */}
         <label className="fchip" style={{ minWidth: 230 }}><Ic k="search" />
           <input value={qText} onChange={(e) => setQText(e.target.value)} data-testid="crep-search"
-            aria-label="Search collections by student, receipt number or reference"
-            placeholder="Search student / receipt no / reference"
+            aria-label="Search collections by student, receipt number, reference or mobile number"
+            placeholder="Search student / receipt no / reference / mobile"
             style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit', width: '100%' }} />
           {qText ? <button className="icon-btn sm" title="Clear the search" aria-label="Clear the search"
             onClick={() => setQText('')}><Ic k="x" /></button> : null}

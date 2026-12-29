@@ -126,7 +126,7 @@ export function InvoicesScreen() {
         { lab: 'Cancelled', val: String(s?.cancelled ?? 0), ic: 'x' },
       ]} />
       <div className="filters" style={{ marginBottom: 12 }}>
-        <label className="fchip"><Ic k="search" /><input placeholder="Search invoice # / buyer" value={q} onChange={(e) => setQ(e.target.value)} style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }} /></label>
+        <label className="fchip"><Ic k="search" /><input placeholder="Search invoice # / buyer / mobile" value={q} onChange={(e) => setQ(e.target.value)} style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }} /></label>
         <FilterMulti label="Status" icon="shield" value={fStatus as any} options={asOpts([['draft', 'Draft'], ['issued', 'Issued'], ['paid', 'Paid'], ['cancelled', 'Cancelled']]) as any} onChange={setFStatus as any} />
         <FilterMulti label="Supply" icon="grid" value={fSupply as any} options={asOpts([['intra', 'Intra-state (CGST+SGST)'], ['inter', 'Inter-state (IGST)']]) as any} onChange={setFSupply as any} />
         <FilterMulti label="Branch" icon="branch" value={fBranches} options={(ref.branches ?? []) as any} onChange={setFBranches} />

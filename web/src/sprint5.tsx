@@ -2098,8 +2098,8 @@ export function FeeCollection() {
             and the payment reference, the same four columns the endpoint already searched. */}
         <label className="fchip" style={{ minWidth: 230 }}><Ic k="search" />
           <input value={qText} onChange={(e) => setQText(e.target.value)} data-testid="fees-search"
-            aria-label="Search receipts by student, receipt number or reference"
-            placeholder="Search student / receipt no / reference"
+            aria-label="Search receipts by student, receipt number, reference or mobile number"
+            placeholder="Search student / receipt no / reference / mobile"
             style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit', width: '100%' }} />
           {qText ? <button className="icon-btn sm" title="Clear the search" aria-label="Clear the search"
             onClick={() => setQText('')}><Ic k="x" /></button> : null}

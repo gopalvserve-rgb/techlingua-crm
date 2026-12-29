@@ -10,6 +10,7 @@ import { DocTemplateService } from '../doctemplates/doc-template.service';
 import { paidAsAtMinor } from './as-at';
 import { PURPOSE_LABELS, purposeOf, roomFor, skipsInstallments, type ReceiptPurpose } from './purpose';
 import { assertDateRange, toDateString } from '../common/date.util';
+import { buildPhoneSearch } from '../common/phone.util';
 import { PlanService } from '../paymentplans/plan.service';
 import { NotificationEventService } from '../notificationevents/notification-event.service';
 import { PdfAssetService } from '../storage/pdf-asset.service';
@@ -65,6 +66,9 @@ export function receivedAtOf(raw: unknown, fallback: Date): Date {
  * PARTIAL PAYMENTS ARE THE NORM: every receipt is an independent row; `paid` is always
  * `sum(receipts)` and is never a running column that could drift from its own history.
  */
+
+/** FB-2026-100 — the student's number on a receipt row: the lead's, else the profile's. */
+const RECEIPT_PHONE_COLS = ['l.phone', 'sp.phone'];
 
 export const RECEIPT_SCOPE_COLS: ScopeColumnMap = {
   owner: 'e.counsellor_id', team: 'e.team_id', branch: 'fr.branch_id',
@@ -131,7 +135,14 @@ export class FeeService {
     const _dr = assertDateRange(f.from, f.to);
     if (_dr.from) { params.push(_dr.from); where.push(`fr.received_at >= $${params.length}::timestamptz`); }
     if (_dr.to) { params.push(_dr.to); where.push(`fr.received_at < ($${params.length}::date + 1)`); }
-    if (f.q) { params.push(`%${f.q}%`); where.push(`(fr.receipt_no ILIKE $${params.length} OR l.full_name ILIKE $${params.length} OR sp.full_name ILIKE $${params.length} OR fr.reference ILIKE $${params.length})`); }
+    if (f.q) {
+      params.push(`%${f.q}%`);
+      const like = params.length;
+      // FB-2026-100 — the student's mobile searches the receipt list too.
+      const phone = buildPhoneSearch(RECEIPT_PHONE_COLS, f.q, params);
+      where.push(`(fr.receipt_no ILIKE $${like} OR l.full_name ILIKE $${like} OR sp.full_name ILIKE $${like}`
+        + ` OR fr.reference ILIKE $${like}${phone ? ` OR ${phone}` : ''})`);
+    }
     // FB-2026-085 — a Fresh / Due Fee Collection card on Collection Reports opens THIS list showing
     // exactly the receipts behind the number. Fresh = the enrolment's earliest surviving receipt
     // (his rule: the first payment at admission), Due = every later one. The "first" is decided
@@ -265,8 +276,12 @@ export class FeeService {
     if (pdr.to) { pp.push(pdr.to); pw.push(`fr.received_at < ($${pp.length}::date + 1)`); }
     if (f.q) {
       pp.push(`%${f.q}%`);
-      pw.push(`(fr.receipt_no ILIKE $${pp.length} OR l.full_name ILIKE $${pp.length}`
-        + ` OR sp.full_name ILIKE $${pp.length} OR fr.reference ILIKE $${pp.length})`);
+      const plike = pp.length;
+      // FB-2026-100 — the same mobile clause `list()` uses, so the cards still count exactly
+      // the rows the list shows when he searches by number.
+      const pphone = buildPhoneSearch(RECEIPT_PHONE_COLS, f.q, pp);
+      pw.push(`(fr.receipt_no ILIKE $${plike} OR l.full_name ILIKE $${plike}`
+        + ` OR sp.full_name ILIKE $${plike} OR fr.reference ILIKE $${plike}${pphone ? ` OR ${pphone}` : ''})`);
     }
     const period = await this.db.one<any>(
       `SELECT COALESCE(sum(fr.amount_minor), 0) AS gross_minor, count(*) AS receipts_n,

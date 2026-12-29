@@ -69,3 +69,30 @@ export function phoneQueryFragments(q: string): string[] {
   for (const f of [...out]) if (f.length === 12 && f.startsWith('91')) out.add(f.slice(2));
   return [...out].filter((f) => f.length >= 4);
 }
+
+/**
+ * FB-2026-100 (Md Alam, 28 Dec 2026, Finance & Collections › Fee Invoices) — "the option that
+ * you have made, to search in Fee Invoice, search for invoice or buyer name … give the option of
+ * number, we can search from the number, because the number is very unique for anyone, the name
+ * can be the same, no one remembers the invoice number … same way Fee Receipt … same way Fee
+ * Management … the number is not working here."
+ *
+ * The mobile-number half of a search box, for the screens whose box only looked at names and
+ * document numbers. Same rule the Leads search has used since FB-2026-019: digits compared
+ * against digits, so any way the number is stored ("+91 96341 78581") and any way it is typed
+ * ("9634178581", "096341 78581") match each other. Returns `''` when the query is not a number
+ * at all or is shorter than four digits, so a name search is never widened by it.
+ *
+ * `cols` are SQL expressions, not values — call sites pass their own column names.
+ */
+export function buildPhoneSearch(cols: string[], q: string, params: unknown[]): string {
+  const qt = String(q ?? '').trim();
+  if (!cols.length || !looksLikePhoneQuery(qt)) return '';
+  const clauses: string[] = [];
+  for (const frag of phoneQueryFragments(qt)) {
+    params.push(`%${frag}%`);
+    const ph = `$${params.length}`;
+    clauses.push(...cols.map((c) => `regexp_replace(COALESCE(${c}, ''), '\\D', '', 'g') LIKE ${ph}`));
+  }
+  return clauses.join(' OR ');
+}

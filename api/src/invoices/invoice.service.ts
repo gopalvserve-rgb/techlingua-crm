@@ -7,6 +7,7 @@ import { ResolvedScope, ScopeColumnMap } from '../rbac/rbac.types';
 import { NumberingService } from '../numbering/numbering.service';
 import { FinanceSettingsService } from '../finance/finance-settings.service';
 import { rupeesToMinor, amountInWordsINR, formatINR } from '../common/money.util';
+import { buildPhoneSearch } from '../common/phone.util';
 import { computeGstLine, computeGstTotals, supplyTypeFor, GstLineComputed } from './gst.util';
 import { Letterhead, invoicePdf } from '../pdf/documents';
 import { InvoiceTemplateService } from '../invoicetemplates/invoice-template.service';
@@ -261,7 +262,13 @@ export class InvoiceService {
     const _dr = assertDateRange(f.from, f.to);
     if (_dr.from) { params.push(_dr.from); where.push(`gi.invoice_date >= $${params.length}::date`); }
     if (_dr.to) { params.push(_dr.to); where.push(`gi.invoice_date <= $${params.length}::date`); }
-    if (f.q) { params.push(`%${f.q}%`); where.push(`(gi.invoice_no ILIKE $${params.length} OR gi.buyer_name ILIKE $${params.length})`); }
+    if (f.q) {
+      params.push(`%${f.q}%`);
+      const like = params.length;
+      // FB-2026-100 — "no one remembers the invoice number": the buyer's mobile searches too.
+      const phone = buildPhoneSearch(['gi.buyer_phone', 'l.phone', 'sp.phone'], f.q, params);
+      where.push(`(gi.invoice_no ILIKE $${like} OR gi.buyer_name ILIKE $${like}${phone ? ` OR ${phone}` : ''})`);
+    }
     params.push(Math.min(Number(f.limit ?? 200), 500));
 
     return this.db.query<any>(

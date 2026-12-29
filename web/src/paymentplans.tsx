@@ -590,7 +590,7 @@ export function FeeDuesScreen() {
         <HBars title="Dues by branch" rows={hbar(s?.by_branch ?? [], 'var(--cyan)')} empty="No dues" />
       </div>
       <div className="filters" style={{ marginBottom: 12 }}>
-        <label className="fchip"><Ic k="search" /><input placeholder="Search student / enrolment" value={q} onChange={(e) => setQ(e.target.value)} style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }} /></label>
+        <label className="fchip"><Ic k="search" /><input placeholder="Search student / enrolment / mobile" value={q} onChange={(e) => setQ(e.target.value)} style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }} /></label>
         {/* FB-2026-060 - "what is to be collected tomorrow / this month / next month" */}
         <DueDateRange value={due} onChange={setDue} />
         <FilterMulti label="Ageing" icon="clock" value={fBucket as any} options={asOpts([['not_due', 'Not due'], ['b_0_30', '0–30 days'], ['b_31_60', '31–60 days'], ['b_61_90', '61–90 days'], ['b_90_plus', '90+ days']]) as any} onChange={setFBucket as any} />

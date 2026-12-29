@@ -6,6 +6,7 @@ import { PLAN_SCOPE_COLS } from './plan.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { SettingsService } from '../common/settings.service';
 import { formatINR } from '../common/money.util';
+import { buildPhoneSearch } from '../common/phone.util';
 import { DEFAULT_FEE_REMINDER, FeeReminderConfig } from './reminder.worker';
 import { installmentCountSql } from './schedule.util';
 
@@ -205,7 +206,13 @@ export class DuesService {
     // STATUS = the per-course enrolment status (dev/72 course_status: active/completed/on-hold/…).
     if (f.course_status?.length) { params.push(f.course_status); conds.push(`d.course_status = ANY($${params.length}::varchar[])`); }
     if (f.source?.length) { params.push(f.source); conds.push(`d.source = ANY($${params.length}::varchar[])`); }
-    if (f.q) { params.push(`%${f.q}%`); conds.push(`(d.enrolment_no ILIKE $${params.length} OR d.student_name ILIKE $${params.length})`); }
+    if (f.q) {
+      params.push(`%${f.q}%`);
+      const like = params.length;
+      // FB-2026-100 — Fee Management searches the student's mobile as well as name / enrolment no.
+      const phone = buildPhoneSearch(['d.student_phone', 'd.student_whatsapp'], f.q, params);
+      conds.push(`(d.enrolment_no ILIKE $${like} OR d.student_name ILIKE $${like}${phone ? ` OR ${phone}` : ''})`);
+    }
     // FB-2026-060 - the DUE-date window. A due with no date at all is outside any window.
     if (isDay(f.due_from)) { params.push(f.due_from); conds.push(`d.due_date >= $${params.length}::date`); }
     if (isDay(f.due_to)) { params.push(f.due_to); conds.push(`d.due_date <= $${params.length}::date`); }
