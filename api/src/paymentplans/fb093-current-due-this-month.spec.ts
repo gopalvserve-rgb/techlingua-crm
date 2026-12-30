@@ -77,9 +77,10 @@ describe('FB-2026-093 — Current Due is this month\'s instalment, not the whole
     expect(sql).toContain('((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) AS outstanding_minor');
   });
 
-  it('is emitted on BOTH union branches, once each', async () => {
+  it('is emitted on EVERY union branch, once each', async () => {
     const sql = await listSql();
-    expect((sql.match(/AS current_due_minor/g) || []).length).toBe(2);
+    // FB-2026-096 (same round) added the third branch — a settled enrolment, whose current due is 0.
+    expect((sql.match(/AS current_due_minor/g) || []).length).toBe(3);
   });
 
   it('reaches the response — the list still selects the whole CTE row', async () => {

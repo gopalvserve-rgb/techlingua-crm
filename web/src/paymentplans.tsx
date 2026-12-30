@@ -490,6 +490,10 @@ export function FeeDuesScreen() {
   // client feedback item 3 — Trainer (batch trainer) + Status (per-course enrolment status) filters
   const [fTrainers, setFTrainers] = useState<number[]>([]);
   const [fStatus, setFStatus] = useState<string[]>([]);
+  // FB-2026-096 — every active enrolment is on this list now, a settled one included, so there
+  // has to be a way back to "only what is owed". Empty = show everything, which is what he asked
+  // for ("all the enrolment created should be seen here").
+  const [fSource, setFSource] = useState<string[]>([]);
   const statusCat = useFetch<any[]>('/students/enrolment-status-catalog', []);
   const [cfg, setCfg] = useState(false);
   // client feedback item 5 — row Actions (fee setup / edit / reminder / collect / receipt)
@@ -545,6 +549,7 @@ export function FeeDuesScreen() {
   if (fOwners.length) qs.set('owner_ids', fOwners.join(','));
   if (fTrainers.length) qs.set('trainer_ids', fTrainers.join(','));
   if (fStatus.length) qs.set('course_status', fStatus.join(','));
+  if (fSource.length) qs.set('source', fSource.join(','));
   if (due.from) qs.set('due_from', due.from);
   if (due.to) qs.set('due_to', due.to);
   qs.set('sort', sort);
@@ -607,6 +612,8 @@ export function FeeDuesScreen() {
         <FilterMulti label="Course" icon="book" value={fCourses} options={(ref.courses ?? []) as any} onChange={setFCourses} />
         <FilterMulti label="Trainer" icon="users" value={fTrainers} options={trainerOpts as any} onChange={setFTrainers} />
         <EnumMulti label="Status" icon="flag" value={fStatus} options={statusOpts} onChange={setFStatus} />
+        {/* FB-2026-096 — narrow to what is owed, or to the enrolments that are paid up. */}
+        <FilterMulti label="Fee state" icon="rupee" value={fSource as any} options={asOpts([['installment', 'On a plan'], ['unplanned', 'No plan'], ['settled', 'Fully paid']]) as any} onChange={setFSource as any} />
         <FilterMulti label="Owner" icon="users" value={fOwners} options={owners as any} onChange={setFOwners} />
         {/* FB-2026-025 - the same Sort control the Leads list has. */}
         <div className="fchip" data-testid="dues-sort-control">
@@ -643,9 +650,12 @@ export function FeeDuesScreen() {
           student: r.student_name, trainer: r.trainer_name || '', owner: r.owner_name || '', source: r.source,
         })))} onRefresh={after} />}
         cols={['Student', 'Phone & Actions', 'Roll Number', 'Enrolment', 'Branch', 'Vertical', 'Course', 'Level', 'Enrolment Date', 'Next Due Date', 'Total Fee', 'Net Fee', 'Fee Plan', 'Current Due', 'Total Balance', 'Payment Status', 'Status', 'Ageing', 'Days overdue', 'Trainer', 'Owner', 'Actions']}
-        empty="No outstanding dues — every active enrolment is paid up."
+        empty="No enrolments match these filters."
         rows={rows.map((r): Cell[] => [
-          { node: <div><b className="nm">{r.student_name}</b>{r.source === 'unplanned' ? <div className="sub">No plan</div>
+          { node: <div><b className="nm">{r.student_name}</b>{
+            // FB-2026-096 — a settled enrolment says so, instead of claiming "Instalment 1".
+            r.source === 'settled' ? <div className="sub">Fully paid</div>
+            : r.source === 'unplanned' ? <div className="sub">No plan</div>
             : <div className="sub">{r.due_count > 1 ? `${r.due_count} instalments due · next #${r.seq_no}` : `Instalment ${r.seq_no}`}</div>}</div>, sort: String(r.student_name ?? '').toLowerCase() },
           // FB-2026-065 (re-opened 11 Dec 2026) — the number + call / copy / WhatsApp / Cloud chat
           { node: <PhoneActions phone={r.student_phone} whatsapp={r.student_whatsapp} onWaCloud={onWaCloud} />,

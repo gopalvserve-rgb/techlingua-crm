@@ -74,10 +74,19 @@ export class DuesService {
     private readonly settings: SettingsService,
   ) {}
 
-  /** The CTE of every outstanding due (installment + unplanned), scoped, in IST. */
-  private duesCte(scope: ResolvedScope, params: unknown[]): string {
+  /**
+   * The CTE of every outstanding due (installment + unplanned), scoped, in IST.
+   *
+   * FB-2026-096 — plus, when `includeSettled` is on, a third branch of enrolments that owe
+   * NOTHING, so the Fee Management LIST is every active enrolment and not only the ones with a
+   * balance. `summary()` leaves it off: the outstanding tiles, the ageing bars and the
+   * due/enrolment counts are about money owed, and they must keep meaning exactly what they
+   * mean today.
+   */
+  private duesCte(scope: ResolvedScope, params: unknown[], opts: { includeSettled?: boolean } = {}): string {
     const w1 = this.resolver.buildScopeWhere(scope, PLAN_SCOPE_COLS, params);
     const w2 = this.resolver.buildScopeWhere(scope, PLAN_SCOPE_COLS, params);
+    const settledSql = opts.includeSettled ? this.settledBranch(scope, params) : '';
     return `WITH today AS (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS d),
     due AS (
       -- 1) installment dues
@@ -202,8 +211,94 @@ export class DuesService {
        WHERE e.deleted_at IS NULL AND e.status = 'active'
          AND NOT EXISTS (SELECT 1 FROM payment_plan pp
                           WHERE pp.enrolment_id = e.id AND pp.status = 'active' AND pp.deleted_at IS NULL)
-         AND ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) > 0 AND ${w2}
+         AND ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) > 0 AND ${w2}${settledSql}
     )`;
+  }
+
+  /**
+   * FB-2026-096 (client, 26 Dec 2026) — "A student converted for two different verticals … both
+   * the courses are here [in Admissions & Enrolment] … but in the fees management there is only
+   * one enrolment fee … I think this is missing, that all the enrolments created should be seen
+   * here. Only then we will be able to find out its current scenario, how much payment we have
+   * done."
+   *
+   * It was never about two verticals. Fee Management is built on OUTSTANDING money: an enrolment
+   * appears while it owes something and disappears the moment it is paid up. His live example,
+   * Abhishek Kumar, has exactly that shape — SAPFI09-003 (25,000, full payment) was settled and
+   * SPE-003 was not, so the screen showed one of his two enrolments. Everything he listed as lost
+   * with it — fee setup, reminders, audit history, generating and downloading a receipt, email /
+   * WhatsApp, cancel, approval — are the row actions, and a row that is not there has none.
+   *
+   * So the LIST gets a third branch: an active enrolment that owes nothing, carried with a zero
+   * Current Due and a zero balance (Payment Status already reads "Paid" off that). It cannot
+   * double-count a row from the other two branches: it requires the balance to be settled AND no
+   * open instalment left on an active plan. Ageing is forced to "not due" rather than computed —
+   * on an enrolment with nothing to pay, "90+ days overdue" would be a lie.
+   */
+  private settledBranch(scope: ResolvedScope, params: unknown[]): string {
+    const w3 = this.resolver.buildScopeWhere(scope, PLAN_SCOPE_COLS, params);
+    return `
+      UNION ALL
+      -- 3) FB-2026-096: settled enrolments — nothing owed, still on the list
+      SELECT 'set:' || e.id::text AS due_id, 'settled'::text AS source,
+             e.id AS enrolment_id, e.enrolment_no,
+             (SELECT cp.id FROM payment_plan cp
+               WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
+               ORDER BY cp.id DESC LIMIT 1) AS plan_id,
+             1 AS seq_no,
+             COALESCE(l.full_name, sp.full_name) AS student_name,
+             COALESCE(l.phone, sp.phone) AS student_phone,
+             COALESCE(sp.whatsapp_phone, l.whatsapp_phone) AS student_whatsapp,
+             COALESCE(l.email, sp.email) AS student_email,
+             e.course_id, c.name AS course_name,
+             e.branch_id, b.name AS branch_name, e.vertical_id, v.name AS vertical_name,
+             e.counsellor_id AS owner_id, u.name AS owner_name,
+             e.batch_id, bt.name AS batch_name, bt.trainer_id, tr.name AS trainer_name,
+             e.course_status, ssd.label AS course_status_label,
+             svi.student_vertical_no AS roll_no,
+             (SELECT string_agg(el.code, ', ' ORDER BY el.ordering, el.id)
+                FROM enrolment_level el WHERE el.enrolment_id = e.id) AS level_summary,
+             COALESCE(NULLIF(e.gross_fee_minor, 0), e.fee_minor) AS total_fee_minor,
+             e.net_fee_minor AS net_fee_minor, COALESCE(e.exam_fee_minor, 0) AS exam_fee_minor, e.payment_plan AS fee_plan,
+             (SELECT CASE WHEN cp.plan_type = 'full' THEN 'Full payment'
+                         ELSE ${installmentCountSql('cp')}::text || ' instalments' END
+                FROM payment_plan cp
+               WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
+               ORDER BY cp.id DESC LIMIT 1) AS plan_label,
+             COALESCE(e.start_date, e.created_at::date) AS enrolment_date,
+             -- the last date money was scheduled for, so "Next Due Date" is not blank on a
+             -- settled row; an enrolment that never had a plan falls back to its own date.
+             COALESCE((SELECT max(i.due_date) FROM installment i
+                        JOIN payment_plan pp ON pp.id = i.plan_id AND pp.deleted_at IS NULL
+                       WHERE i.enrolment_id = e.id),
+                      e.start_date, e.created_at::date) AS due_date,
+             (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) AS amount_minor,
+             COALESCE(pr.paid_minor, 0) AS paid_minor,
+             0::bigint AS outstanding_minor,
+             0::bigint AS current_due_minor,
+             COALESCE(pr.paid_minor, 0) AS enrolment_paid_minor,
+             ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) AS balance_minor,
+             -1 AS days_overdue
+        FROM enrolment e
+        LEFT JOIN lead l ON l.id = e.lead_id
+        LEFT JOIN student sp ON sp.id = e.student_profile_id AND sp.deleted_at IS NULL
+        JOIN branch b ON b.id = e.branch_id
+        JOIN vertical v ON v.id = e.vertical_id
+        LEFT JOIN m_course c ON c.id = e.course_id
+        LEFT JOIN "user" u ON u.id = e.counsellor_id
+        LEFT JOIN batch bt ON bt.id = e.batch_id
+        LEFT JOIN "user" tr ON tr.id = bt.trainer_id
+        LEFT JOIN student_status_def ssd ON ssd.code = e.course_status
+        LEFT JOIN student_vertical_id svi ON svi.student_id = e.student_profile_id AND svi.vertical_id = e.vertical_id
+        LEFT JOIN LATERAL (SELECT COALESCE(sum(fr.amount_minor),0) AS paid_minor
+                             FROM fee_receipt fr WHERE fr.enrolment_id = e.id AND fr.deleted_at IS NULL) pr ON TRUE
+       WHERE e.deleted_at IS NULL AND e.status = 'active'
+         AND ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) <= 0
+         AND NOT EXISTS (SELECT 1 FROM installment i
+                           JOIN payment_plan pp ON pp.id = i.plan_id AND pp.status = 'active' AND pp.deleted_at IS NULL
+                          WHERE i.enrolment_id = e.id AND i.status <> 'waived'
+                            AND (i.amount_minor - i.paid_minor) > 0)
+         AND ${w3}`;
   }
 
   /**
@@ -215,7 +310,10 @@ export class DuesService {
    */
   async list(scope: ResolvedScope, f: { bucket?: string[]; branch_ids?: number[]; vertical_ids?: number[]; course_ids?: number[]; owner_ids?: number[]; trainer_ids?: number[]; course_status?: string[]; source?: string[]; q?: string; due_from?: string; due_to?: string; limit?: number; sort?: string } = {}) {
     const params: unknown[] = [];
-    const cte = this.duesCte(scope, params);
+    // FB-2026-096 — every active enrolment is on the LIST, settled ones included, so a student's
+    // second course does not vanish from Fee Management the day it is paid up. The `source` filter
+    // ('installment' / 'unplanned' / 'settled') is how to narrow back to money actually owed.
+    const cte = this.duesCte(scope, params, { includeSettled: true });
     const conds: string[] = [];
     if (f.bucket?.length) { params.push(f.bucket); conds.push(`(${BUCKET_CASE}) = ANY($${params.length}::varchar[])`); }
     if (f.branch_ids?.length) { params.push(f.branch_ids); conds.push(`d.branch_id = ANY($${params.length}::bigint[])`); }

@@ -30,12 +30,14 @@ describe('DuesService — Fee Management Level column shows each enrolment\'s le
     expect(sql).toMatch(/FROM enrolment_level el WHERE el\.enrolment_id = e\.id/);
   });
 
-  it('emits level_summary on BOTH the installment AND the unplanned dues branch', async () => {
+  it('emits level_summary on EVERY dues branch — installment, unplanned and settled', async () => {
     const { svc, calls } = capture();
     await svc.list(SCOPE, {});
     const sql = calls[0].sql;
     const occurrences = (sql.match(/AS level_summary/g) || []).length;
-    expect(occurrences).toBe(2); // one per UNION branch — no enrolment loses its Level column
+    // one per UNION branch — no enrolment loses its Level column. FB-2026-096 (26 Dec 2026) added
+    // the third branch (enrolments that owe nothing but are still on the list), so this is 3.
+    expect(occurrences).toBe(3);
   });
 
   it('selects the full CTE row (d.*) so level_summary reaches the API response', async () => {
