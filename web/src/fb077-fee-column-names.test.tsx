@@ -3,8 +3,10 @@
  *   "the name of this column is due fee, you can rename it as current due … and the balance is the
  *    column, rename it as total balance, not only balance but total balance."
  *
- * A rename only — the two numbers themselves are unchanged: "Current Due" is the instalment that is
- * due now (outstanding_minor) and "Total Balance" is the whole enrolment's outstanding (balance_minor).
+ * A rename only — the two numbers themselves were unchanged at the time: "Current Due" was the row's
+ * own outstanding (outstanding_minor) and "Total Balance" the whole enrolment's (balance_minor).
+ * FB-2026-093 (26 Dec 2026) then changed WHAT Current Due means — this month's instalment
+ * (current_due_minor), zero when nothing falls due this month. These tests are about the NAMES.
  */
 import { describe, it, expect } from 'vitest';
 
@@ -29,8 +31,11 @@ describe('FB-2026-077 — the Fee Management column names', () => {
     expect(SRC).not.toContain('Due fee: high to low');
   });
 
-  it('exports the CSV with the renamed headings', () => {
-    expect(SRC).toMatch(/current_due: \(Number\(r\.outstanding_minor\) \/ 100\)/);
+  it('exports the CSV under the renamed headings', () => {
+    // FB-2026-093 (26 Dec 2026) changed WHICH figure `current_due` carries — this month's
+    // instalment (`current_due_minor`) instead of the row's whole outstanding. The heading is what
+    // FB-077 is about, and it is unchanged; the export must simply agree with the column.
+    expect(SRC).toMatch(/current_due: \(Number\(r\.current_due_minor \?\? 0\) \/ 100\)/);
     expect(SRC).toMatch(/total_balance: \(Number\(r\.balance_minor \?\? r\.outstanding_minor\) \/ 100\)/);
   });
 });

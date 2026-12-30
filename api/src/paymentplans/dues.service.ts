@@ -108,6 +108,19 @@ export class DuesService {
              COALESCE(e.start_date, e.created_at::date) AS enrolment_date,
              i.due_date, i.amount_minor, i.paid_minor,
              (i.amount_minor - i.paid_minor) AS outstanding_minor,
+             -- FB-2026-093 (client, 26 Dec 2026): "current due and total balance, both are showing
+             -- equal. Current due means the upcoming amount … just the next instalment." His rule,
+             -- repeated four times: if an instalment falls due in the CURRENT calendar month that
+             -- is the Current Due; if nothing falls due this month it is ZERO — not the balance and
+             -- not the arrears ("if the payment does not come in that month then it will show zero
+             -- … next month when the calendar changes, in January it will automatically add there").
+             -- The month is the IST month (the today CTE), never the UTC one: before 05:30 IST on
+             -- the 1st a UTC now() is still last month, which would carry December's instalment into
+             -- January's column. Total Balance (balance_minor) is untouched and still the whole
+             -- outstanding; outstanding_minor stays the row's own figure, because the ageing
+             -- buckets, the sorts and the summary tiles all total it.
+             CASE WHEN date_trunc('month', i.due_date) = date_trunc('month', (SELECT d FROM today))
+                  THEN (i.amount_minor - i.paid_minor) ELSE 0 END AS current_due_minor,
              -- enrolment-level Balance (Total payable − everything receipted on the enrolment), so the
              -- Fee Management "Balance" column is the true outstanding. Total payable = Net + Exam fee
              -- (dev/140 item 3): the exam fee is collectible, so it counts in the Balance.
@@ -162,6 +175,14 @@ export class DuesService {
              (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) AS amount_minor,
              COALESCE(pr.paid_minor, 0) AS paid_minor,
              ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) AS outstanding_minor,
+             -- FB-2026-093 — an enrolment with NO fee plan has no instalment falling due in any
+             -- month, so nothing is due THIS month either: Current Due is zero and Total Balance
+             -- carries the whole amount. This is the half he filmed: on these rows Current Due was
+             -- literally a second copy of the balance (both read 30,000, and both read 15,000 after
+             -- he receipted 15,000 on camera). The row still appears, still ages and still totals —
+             -- only the "what is to be paid this month" column stops guessing. Set the fee plan up
+             -- with the Fee setup action on the row and the instalments start filling it in.
+             0::bigint AS current_due_minor,
              COALESCE(pr.paid_minor, 0) AS enrolment_paid_minor,
              ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) AS balance_minor,
              ((SELECT d FROM today) - COALESCE(e.start_date, e.created_at::date)) AS days_overdue

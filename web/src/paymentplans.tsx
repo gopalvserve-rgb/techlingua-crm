@@ -25,6 +25,14 @@ import { DateRange, DueDateRange, navList, navRange } from './daterange';
 import { askConfirm, askText } from './askdialog';
 
 const dt = (v?: unknown) => (v ? new Date(String(v)).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '—');
+/**
+ * FB-2026-093 — the month Current Due is about, named, in IST. A FUNCTION called at render time,
+ * never a module-level constant: the 12 Dec blank-page lesson is about top-level work in this
+ * module, and a value frozen at import would also go stale at the turn of the month in a tab that
+ * was left open. `Asia/Kolkata` because the server decides "this month" in IST too, and a browser
+ * anywhere else must not label the column with a different month than the figure came from.
+ */
+const istMonthShort = () => new Date().toLocaleDateString('en-IN', { month: 'short', timeZone: 'Asia/Kolkata' });
 async function openPdf(path: string) {
   try {
     const res = await fetch(`/api${path}`, { headers: { Authorization: `Bearer ${getToken()}` } });
@@ -626,7 +634,9 @@ export function FeeDuesScreen() {
           net_fee: (Number(r.net_fee_minor ?? r.amount_minor) / 100).toFixed(2),
           fee_plan: r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '',
           instalments_due: r.due_count ?? 1,
-          current_due: (Number(r.outstanding_minor) / 100).toFixed(2),
+          // FB-2026-093 — the export has to carry the same figure the column shows, or a printed
+          // sheet disagrees with the screen.
+          current_due: (Number(r.current_due_minor ?? 0) / 100).toFixed(2),
           total_balance: (Number(r.balance_minor ?? r.outstanding_minor) / 100).toFixed(2),
           status: r.course_status_label || r.course_status || '',
           ageing: (BUCKET_BADGE[r.bucket]?.[0]) ?? r.bucket, days_overdue: r.overdue_days,
@@ -657,7 +667,18 @@ export function FeeDuesScreen() {
             })() },
           { mono: fmtINR(Number(r.net_fee_minor ?? r.amount_minor)) },
           r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '—',
-          { mono: fmtINR(r.outstanding_minor) },
+          // FB-2026-093 (26 Dec 2026) — Current Due is what falls due in THIS calendar month, and
+          // nothing when no instalment falls in it ("if the payment does not come in that month
+          // then it will show zero … in January it will automatically add there"). It used to be
+          // the row's whole outstanding, which on an enrolment with no plan was a second copy of
+          // Total Balance. The zero carries the month by name, so it reads as an answer rather
+          // than as an empty cell.
+          { node: (() => {
+              const cur = Number(r.current_due_minor ?? 0);
+              return cur > 0
+                ? <b className="mono" data-testid={`dues-current-${r.due_id}`}>{fmtINR(cur)}</b>
+                : <span data-testid={`dues-current-${r.due_id}`}><b className="mono">{fmtINR(0)}</b><div className="sub">nothing due in {istMonthShort()}</div></span>;
+            })(), sort: Number(r.current_due_minor ?? 0) },
           // Total Balance = enrolment-level Net − everything receipted; also show paid-to-date
           // (client 30-Aug). FB-2026-077 (16 Dec 2026): "the name of this column is due fee, you can
           // rename it as current due … and the balance column, rename it as total balance" — the
@@ -719,9 +740,16 @@ export function groupDuesByEnrolment(rs: any[]): any[] {
   for (const r of sorted) {
     const k = String(r.enrolment_id);
     const g = by.get(k);
-    if (!g) { by.set(k, { ...r, due_count: 1, outstanding_minor: Number(r.outstanding_minor ?? 0) }); continue; }
+    // FB-2026-093 — this fold is the other half of "current due and total balance, both are
+    // showing equal": summing every open instalment of the enrolment into `outstanding_minor`
+    // makes the Current Due column the whole outstanding by construction, on a planned enrolment
+    // just as much as on an unplanned one. `current_due_minor` is summed too, but each row only
+    // contributes when ITS instalment falls in the current IST month, so the fold gives this
+    // month's instalment(s) and nothing else.
+    if (!g) { by.set(k, { ...r, due_count: 1, outstanding_minor: Number(r.outstanding_minor ?? 0), current_due_minor: Number(r.current_due_minor ?? 0) }); continue; }
     g.due_count += 1;
     g.outstanding_minor += Number(r.outstanding_minor ?? 0);
+    g.current_due_minor = Number(g.current_due_minor ?? 0) + Number(r.current_due_minor ?? 0);
     if (Number(r.overdue_days ?? 0) > Number(g.overdue_days ?? 0)) { g.overdue_days = r.overdue_days; g.bucket = r.bucket; }
   }
   return order.map((k) => by.get(k)).filter(Boolean);
