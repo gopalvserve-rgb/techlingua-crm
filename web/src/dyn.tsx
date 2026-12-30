@@ -6778,6 +6778,9 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
               <div className="min-row" style={{ justifyContent: 'flex-end', marginBottom: 8 }}>
                 <ColumnsButton cols={ENROL_COL_LABELS} ids={enrolCols.ids} hidden={enrolCols.hidden} onToggle={enrolCols.toggle} onReset={enrolCols.reset} order={enrolCols.order} onMove={enrolCols.move} />
               </div>
+              {/* FB-2026-092 — the table scrolls sideways inside its own box, not the modal body,
+                  so the left tab rail and the window header stay put while the columns move. */}
+              <div className="mini-scroll">
               <table className="minitbl"><thead><tr>{enrolCols.visibleIdx.map((ci) => <th key={ci}>{ENROL_COL_LABELS[ci]}</th>)}</tr></thead>
                 <tbody>{(enrolData.data.enrolments as any[]).map((e: any) => {
                   const disc = Number(e.discount_amount_minor ?? e.discount_minor ?? 0);
@@ -6810,7 +6813,7 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     e.batch_name ?? '—',
                     e.start_date ? dt(e.start_date) : dt(e.created_at),
                     <span className="sub">{String(e.effective_lms_access ?? '').toUpperCase()}</span>,
-                    <span style={{ whiteSpace: 'nowrap' }}>
+                    <span className="enrol-acts" data-testid={`enrol-acts-${e.id}`}>
                       {/* Client Aug 2026 (#4a) — read-only View, visible to everyone (incl. users
                           without edit permission) so they can still see the full enrolment details. */}
                       <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setEnrolViewFor(e)} data-testid={`enrol-view-${e.id}`}><Ic k="eye" />View</button>
@@ -6827,6 +6830,7 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                   ];
                   return <tr key={e.id} data-testid={`enrol-row-${e.id}`}>{enrolCols.visibleIdx.map((ci) => <td key={ci}>{cells[ci]}</td>)}</tr>;
                 })}</tbody></table>
+              </div>
             </>
           ) : <Empty t="No course enrollments yet — use the Enroll in another course button." />}
         </Section>
@@ -7071,6 +7075,8 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                 <div className="min-row" style={{ justifyContent: 'flex-end', marginBottom: 8 }}>
                   <ColumnsButton cols={RECEIPT_COL_LABELS} ids={receiptCols.ids} hidden={receiptCols.hidden} onToggle={receiptCols.toggle} onReset={receiptCols.reset} order={receiptCols.order} onMove={receiptCols.move} />
                 </div>
+                {/* FB-2026-092 — same treatment as Course Enrollment: the other wide profile list. */}
+                <div className="mini-scroll">
                 <table className="minitbl"><thead><tr>{receiptCols.visibleIdx.map((ci) => <th key={ci}>{RECEIPT_COL_LABELS[ci]}</th>)}</tr></thead>
                   <tbody>{fees.receipts.map((r: any) => {
                     // Cells aligned 1:1 with RECEIPT_COL_LABELS — only the chosen columns render.
@@ -7118,6 +7124,7 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     ];
                     return <tr key={r.id} data-testid={`receipt-row-${r.id}`}>{receiptCols.visibleIdx.map((ci) => <td key={ci}>{cells[ci]}</td>)}</tr>;
                   })}</tbody></table>
+                </div>
               </>
             ) : <Empty t="No fee receipts yet." />}
           </Section>

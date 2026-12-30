@@ -927,6 +927,18 @@ select.ainp option{background:var(--surface);color:var(--text)}
 .minitbl th{text-align:left;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap}
 .minitbl td{padding:6px 8px;border-bottom:1px solid var(--border);vertical-align:top}
 .minitbl tr:last-child td{border-bottom:none}
+/* FB-2026-092 — the wide profile tables (Course Enrollment, Fee Receipts) are wider than the
+   student window. `.abody` is `overflow-y:auto`, and CSS turns the other axis of that into
+   `auto` too, so the sideways scroll used to be the WHOLE modal body: dragging right carried
+   the left tab rail and the header off the screen ("this whole area is missing … I don't
+   understand which section is there"). The TABLE gets its own horizontal box instead, so the
+   rail and the header never move. Same idea as `.tbl-scroll` on the main lists. */
+.mini-scroll{overflow-x:auto;max-width:100%}
+/* FB-2026-092 — and the Actions column was one `white-space:nowrap` run of eight buttons, which
+   made it most of the table's width and put it out of reach at the far right ("after scrolling
+   it only comes at the very last … or do it in two lines, action in two lines"). Wrapping them
+   drops the column's min-content width to one button, so it sits in view. */
+.minitbl td .enrol-acts{display:flex;flex-wrap:wrap;gap:4px;align-items:center;max-width:220px}
 
 /* EnumMulti — inline multi-select chips for string-valued list filters (client, Aug 2026) */
 .fmulti-enum{max-width:none}
