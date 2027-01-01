@@ -6,7 +6,7 @@ import { ResolvedScope } from '../rbac/rbac.types';
  *  the row's explicit choice, else the course master's own meta.course_type. */
 const scopeAll: ResolvedScope = { permissionKey: 'x', allowed: true, all: true, filters: [], allowedFields: null, deniedFields: [] };
 const resolver = { buildScopeWhere: () => '1=1' };
-const numbering = { allocate: async () => 'SID', allocateCoded: async () => 'FR-2026-27/001' };
+const numbering = { allocate: async () => 'SID', resolve: async () => null, allocateCoded: async () => 'FR-2026-27/001' };
 
 function makeConvert(courseMeta: any) {
   const issued: Array<{ sql: string; params: unknown[] }> = [];

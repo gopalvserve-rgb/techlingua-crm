@@ -22,7 +22,7 @@ const MASTER_ROWS = [
   { id: 14, code: 'B2', label: 'B2', fee_minor: 1800000 },
 ];
 
-const numbering = { allocate: async () => 'SID-2026-27/0007', allocateCoded: async () => 'FR-2026-27/001' };
+const numbering = { allocate: async () => 'SID-2026-27/0007', resolve: async () => null, allocateCoded: async () => 'FR-2026-27/001' };
 
 const has = (issued: any[], re: RegExp) => issued.some((i) => re.test(i.sql));
 const find = (issued: any[], re: RegExp) => issued.find((i) => re.test(i.sql));

@@ -34,7 +34,7 @@ function harness(opts: { approvals?: boolean } = {}) {
     }),
   };
   const resolver = { buildScopeWhere: () => '1=1' };
-  const numbering = { allocateCoded: async () => 'ENG-2026-001' };
+  const numbering = { resolve: async () => null, allocateCoded: async () => 'ENG-2026-001' };
   const steps = opts.approvals ? [{ key: 'enrolment', label: 'Manager' }] : [];
   const approvals = {
     policy: async () => ({ enabled: !!opts.approvals, steps }),

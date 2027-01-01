@@ -13,7 +13,7 @@ import { ResolvedScope } from '../rbac/rbac.types';
 
 const scopeAll: ResolvedScope = { permissionKey: 'x', allowed: true, all: true, filters: [], allowedFields: null, deniedFields: [] };
 const resolver = { buildScopeWhere: () => '1=1' };
-const numbering = { allocate: async () => 'SID-1', allocateCoded: async () => 'FR-2026-27/001' };
+const numbering = { allocate: async () => 'SID-1', resolve: async () => null, allocateCoded: async () => 'FR-2026-27/001' };
 
 // A1 ₹10,000 · A2 ₹12,000 · B1 ₹15,000
 const MASTER_ROWS = [

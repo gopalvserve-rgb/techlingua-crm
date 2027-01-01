@@ -25,7 +25,7 @@ function svcFor() {
   const queries: { sql: string; params: unknown[] }[] = [];
   const numbering = {
     allocate: async () => 'STU-0007',
-    allocateCoded: async () => 'VKP01-2026-024',
+    resolve: async () => null, allocateCoded: async () => 'VKP01-2026-024',
   };
   const db = {
     one: async (sql: string, _p?: unknown[]) => {

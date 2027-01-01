@@ -78,7 +78,13 @@ describe('allocation', () => {
   });
 
   it('peek() shows the NEXT number without allocating anything', async () => {
-    const { db, seen } = fakeDb({ 'FROM organisation': [{ id: 1 }], 'FROM number_series': [seriesRow] });
+    // `peek()` reads the clock, so the row's period_token must be THIS year or the yearly reset
+    // (tested on its own below) is what this assertion ends up measuring. It was the literal
+    // '2026' and went red by itself at 00:00 IST on 1 Jan 2027.
+    const { db, seen } = fakeDb({
+      'FROM organisation': [{ id: 1 }],
+      'FROM number_series': [{ ...seriesRow, period_token: String(istYear(new Date())) }],
+    });
     const svc = new NumberingService(db);
     expect(await svc.peek('quotation')).toMatch(/^QT-\d{4}\/0007$/);
     expect(seen.filter((s) => /UPDATE/.test(s))).toHaveLength(0);

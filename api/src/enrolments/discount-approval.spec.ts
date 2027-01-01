@@ -26,7 +26,7 @@ function createHarness(capMinorValue: number | null, canApprove: boolean) {
     }),
   };
   const resolver = { buildScopeWhere: () => '1=1' };
-  const numbering = { allocateCoded: async () => 'ENG-2026-001' };
+  const numbering = { resolve: async () => null, allocateCoded: async () => 'ENG-2026-001' };
   const approvals = { policy: async () => ({ enabled: false, steps: [] }), notifyApprovers: async () => undefined };
   // 16 Dec 2026 — the applicable rule's "Approved by" decides (DiscountMasterService.canApprove).
   const discountMaster = { resolve: async () => ({ cap: null, capMinor: capMinorValue }), canApprove: async () => canApprove };

@@ -122,9 +122,12 @@ describe('FB-2026-037 — the Settings screen list and save', () => {
     expect(roll.preview).toBe('BCL_VKP01-025');
     expect(roll.include_year).toBe(false);
     expect(roll.code_from).toMatch(/Masters . Verticals/);
-    expect(out.find((r) => r.scope === 'enrolment')!.preview).toBe('JP05-2026-005');
+    // `listCoded()` previews with TODAY's IST year, so these two cannot carry a literal one —
+    // they read 2026 until 00:00 IST on 1 Jan 2027 and went red by themselves that minute.
+    const yr = istYear(new Date());
+    expect(out.find((r) => r.scope === 'enrolment')!.preview).toBe(`JP05-${yr}-005`);
     // a scope with no number issued yet still previews, with a placeholder code
-    expect(out.find((r) => r.scope === 'student')!.preview).toBe('CODE-2026-001');
+    expect(out.find((r) => r.scope === 'student')!.preview).toBe(`CODE-${yr}-001`);
   });
 
   it('saves one scope as an upsert and records who changed it', async () => {
