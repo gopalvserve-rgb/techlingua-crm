@@ -22,8 +22,14 @@ export class QuotationController {
   @Get()
   @RequirePermission('quotation.read')
   list(@CurrentScope() scope: ResolvedScope, @Query() q: any) {
+    // FB-2026-103 — the screen's own filter bar: several statuses, branch, vertical and a
+    // created-date window, all csv on the wire like every other list endpoint.
+    const ids = (v: any) => String(v ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
     return this.svc.list(scope, {
       status: q?.status, lead_id: q?.lead_id ? Number(q.lead_id) : undefined,
+      statuses: String(q?.statuses ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+      branch_ids: ids(q?.branch_ids), vertical_ids: ids(q?.vertical_ids),
+      from: q?.from, to: q?.to,
       q: q?.q, limit: q?.limit ? Number(q.limit) : undefined,
     });
   }
@@ -98,6 +104,19 @@ export class QuotationController {
   @RequirePermission('quotation.update')
   reject(@Param('id', ParseIntPipe) id: number, @Body() dto: any, @CurrentUser() me: Me, @CurrentScope() scope: ResolvedScope) {
     return this.svc.decide(id, 'rejected', dto, me, scope);
+  }
+
+  /** FB-2026-103 — the tick boxes. Impact first (read), then the delete (write). */
+  @Post('bulk-delete/impact')
+  @RequirePermission('quotation.read')
+  bulkImpact(@Body() dto: any, @CurrentScope() scope: ResolvedScope) {
+    return this.svc.bulkDeleteImpact(Array.isArray(dto?.ids) ? dto.ids : [], scope);
+  }
+
+  @Post('bulk-delete')
+  @RequirePermission('quotation.delete')
+  bulkDelete(@Body() dto: any, @CurrentUser() me: Me, @CurrentScope() scope: ResolvedScope) {
+    return this.svc.bulkDelete(Array.isArray(dto?.ids) ? dto.ids : [], me, scope);
   }
 
   @Delete(':id')

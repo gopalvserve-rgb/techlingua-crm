@@ -13,7 +13,10 @@ const ROWS: Cell[][] = [
 const names = () => [...document.querySelectorAll('tbody tr td:first-child')].map((t) => t.textContent);
 const at = (path: string) => window.history.pushState({}, '', path);
 
-beforeEach(() => { cleanup(); at('/m/perf/quotes'); });
+// Any screen key in AUTO_FILTER_SCREENS will do — these tests are about the generic bar, not
+// about one screen. It used to be `/m/perf/quotes`, which left the Set on FB-2026-103 when that
+// screen grew a filter bar of its own.
+beforeEach(() => { cleanup(); at('/m/admin/roles'); });
 
 describe('auto filters', () => {
   it('search matches any column', () => {

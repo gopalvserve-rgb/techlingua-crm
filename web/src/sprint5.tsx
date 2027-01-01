@@ -33,7 +33,7 @@ import { PhoneActions } from './contactactions';
 import { EnrolmentActions, FeeCards, PAYMENT_STATUSES, ReversePaymentModal, enrolmentCells, enrolmentColumns } from './enrolmentfees';
 import { useScope } from './scope';
 import { askConfirm, askText } from './askdialog';
-import { ListActions, downloadObjectsCsv } from './listtools';
+import { BulkBar, ListActions, downloadObjectsCsv, useBulkDelete, useTableSelect } from './listtools';
 
 /* ==================================================================== */
 /*  shared bits                                                          */
@@ -646,14 +646,17 @@ function MarkSentModal({ quote, onClose, onDone }: { quote: any; onClose: () => 
 }
 
 /** The quotation sheet — lines, totals, revisions, and every action it can take. */
-function QuoteDetail({ id, onClose, onChanged, onEnrol }: {
-  id: number; onClose: () => void; onChanged: () => void; onEnrol: (prefill: any) => void;
+function QuoteDetail({ id, openEdit, onClose, onChanged, onEnrol }: {
+  id: number; openEdit?: QuoteMode; onClose: () => void; onChanged: () => void; onEnrol: (prefill: any) => void;
 }) {
   const { data, reload } = useFetch<any>(`/quotations/${id}`);
   const { can } = useAuth();
   const [send, setSend] = useState(false);
   const [markSent, setMarkSent] = useState(false);
-  const [edit, setEdit] = useState<QuoteMode | null>(null);
+  // FB-2026-103 — the list's row-level Edit / Revise opens this window straight on the form.
+  // It is the SAME form the Edit button below opens, and it is opened from here rather than from
+  // the row so the form still gets the full quotation (the list row has no line items).
+  const [edit, setEdit] = useState<QuoteMode | null>(openEdit ?? null);
   const [busy, setBusy] = useState(false);
   const q = data;
   if (!q) return null;
@@ -797,17 +800,64 @@ function QuoteDetail({ id, onClose, onChanged, onEnrol }: {
   );
 }
 
+/**
+ * QUOTATIONS — the list.
+ *
+ * FB-2026-103 (client, 30 Dec 2026): "in quotation, give serial number and check box option and
+ * give action option in which you can delete, view, edit, etc. … here you can filter date, date
+ * wise, search, number and check box option." So this list now carries the same treatment every
+ * other money list has: the serial column and the tick boxes (`select`), a bulk delete, row
+ * actions (View / Edit or Revise / PDF / Delete), and its OWN filter bar — search, status,
+ * branch, vertical and a date window, all applied by the SERVER.
+ *
+ * `perf/quotes` was in AUTO_FILTER_SCREENS, which is why it looked as if it had a search and a
+ * date filter already: the generic bar sifts the rows that are on the page, so a date or a
+ * number could only find what the first 200 rows happened to contain. It is out of that Set now
+ * (a screen with its own filters is never listed there) — `autofilter.tsx` says so at the top.
+ */
 export function Quotations() {
   const { can } = useAuth();
-  const { data, reload } = useFetch<Quote[]>('/quotations');
-  const summary = useFetch<any>('/quotations/summary');
+  const ref = useRef_();
+  const { scope: gScope } = useScope();
+  const [tick, setTick] = useState(0);
+  const [q, setQ] = useState('');
+  const [fStatus, setFStatus] = useState<string[]>([]);
+  const [fBranches, setFBranches] = useState<number[]>(gScope.branches ?? []);
+  const [fVerticals, setFVerticals] = useState<number[]>(gScope.verticals ?? []);
+  const [range, setRange] = useState<{ from?: string; to?: string }>(navRange);
   const [modal, setModal] = useState(false);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [openEdit, setOpenEdit] = useState<QuoteMode | undefined>(undefined);
   const [enrolPrefill, setEnrolPrefill] = useState<any>(null);
+
+  const qs = new URLSearchParams();
+  if (q) qs.set('q', q);
+  if (fStatus.length) qs.set('statuses', fStatus.join(','));
+  if (fBranches.length) qs.set('branch_ids', fBranches.join(','));
+  if (fVerticals.length) qs.set('vertical_ids', fVerticals.join(','));
+  if (range.from) qs.set('from', range.from);
+  if (range.to) qs.set('to', range.to);
+  const anyFilter = Boolean(q || fStatus.length || fBranches.length || fVerticals.length || range.from || range.to);
+  const key = `${qs.toString()}~${tick}`;
+  const { data } = useFetch<Quote[]>(`/quotations?${qs.toString()}`, [key]);
+  const summary = useFetch<any>('/quotations/summary', [key]);
   const rows = data ?? [];
   const s = summary.data;
 
-  const bump = () => { reload(); summary.reload(); };
+  const bump = () => { setTick((t) => t + 1); summary.reload(); };
+
+  const ids = rows.map((r) => Number(r.id));
+  const { selected, count, tableSelect, clear } = useTableSelect(ids);
+  const { openBulk, bulkModal } = useBulkDelete(
+    'Quotation', '/quotations/bulk-delete/impact', '/quotations/bulk-delete',
+    () => { bump(); clear(); }, 'ids');
+
+  const view = (id: number, mode?: QuoteMode) => { setOpenEdit(mode); setOpenId(id); };
+  const del = async (r: Quote) => {
+    if (!await askConfirm(`Delete quotation ${r.quote_no}?${NUM_NL2}It stops appearing on this screen and on the lead. A quotation already converted into an enrolment is kept.`)) return;
+    try { await api.del(`/quotations/${r.id}`); toast(`${r.quote_no} deleted`); bump(); }
+    catch (e) { toast((e as Error).message, true); }
+  };
 
   return (
     <>
@@ -822,30 +872,67 @@ export function Quotations() {
         { lab: 'Value accepted', val: s ? fmtINR(s.accepted_minor) : '—', ic: 'rupee' },
         { lab: 'Value in play', val: s ? fmtINR(s.open_minor) : '—', ic: 'perf' },
       ]} />
-      <TableCard
+      <div className="filters" style={{ marginBottom: 12 }}>
+        <label className="fchip"><Ic k="search" /><input placeholder="Search quote # / lead / mobile" value={q}
+          onChange={(e) => setQ(e.target.value)} data-testid="quote-search"
+          style={{ background: 'none', border: 'none', outline: 'none', color: 'var(--text)', font: 'inherit' }} /></label>
+        <FilterMulti label="Status" icon="shield" value={fStatus as any} onChange={setFStatus as any}
+          options={[['draft', 'Draft'], ['sent', 'Sent'], ['accepted', 'Accepted'], ['rejected', 'Rejected'], ['expired', 'Expired']]
+            .map(([id, name]) => ({ id, name })) as any} />
+        <FilterMulti label="Branch" icon="branch" value={fBranches} options={(ref.branches ?? []) as any} onChange={setFBranches} />
+        <FilterMulti label="Vertical" icon="ops" value={fVerticals} options={(ref.verticals ?? []) as any} onChange={setFVerticals} />
+        <DateRange value={range} onChange={setRange} idPrefix="quote-dr" />
+      </div>
+      <BulkBar count={count} entityLabel="Quotation" onDelete={() => openBulk(selected)} onClear={clear}
+        note="A quotation already converted into an enrolment is kept — the enrolment points at it." />
+      <TableCard fill
         title="Quotations" icon="doc"
-        cols={['Quote #', 'Lead', 'Course', 'Amount', 'Validity', 'Status', '']}
-        empty="No quotations yet — create one from a lead to price a course and send it."
-        onRowClick={(i) => setOpenId(rows[i].id)}
-        rows={rows.map((q): Cell[] => [
-          { node: <div><b className="mono">{q.quote_no}</b>{q.version > 1 ? <div className="sub">Revision {q.version}</div> : null}</div> },
-          { node: <div><b>{q.lead_name}</b><div className="sub mono">{q.lead_phone}</div></div> },
-          q.course_names || `${q.item_count} line${Number(q.item_count) === 1 ? '' : 's'}`,
-          { mono: fmtINR(q.total_minor) },
-          q.valid_until ? dt(q.valid_until) : '—',
-          badge(q.status),
-          { node: <RowBtns items={[['doc', 'PDF', () => openPdf(`/quotations/${q.id}/pdf`)]]} /> },
+        select={can('quotation.delete') ? tableSelect : undefined}
+        more={<ListActions onRefresh={bump} onExport={() => downloadObjectsCsv('quotations.csv', rows.map((r) => ({
+          quote_no: r.quote_no, revision: r.version, date: dt(r.created_at), lead: r.lead_name,
+          mobile: r.lead_phone ?? '', course: r.course_names || '', amount: (Number(r.total_minor) / 100).toFixed(2),
+          valid_until: r.valid_until ? dt(r.valid_until) : '', status: r.status,
+          branch: (r as any).branch_name ?? '', vertical: (r as any).vertical_name ?? '',
+        })))} />}
+        cols={['Quote #', 'Date', 'Lead', 'Course', 'Amount', 'Validity', 'Status', 'Actions']}
+        // FB-2026-103 — with a filter on, "no quotations yet" would be a lie; with none on, "no
+        // quotations match these filters" would be. The row says which of the two it is.
+        empty={anyFilter
+          ? 'No quotations match these filters — clear them to see the rest.'
+          : 'No quotations yet — create one from a lead to price a course and send it.'}
+        onRowClick={(i) => view(rows[i].id)}
+        rows={rows.map((r): Cell[] => [
+          { node: <div><b className="mono">{r.quote_no}</b>{r.version > 1 ? <div className="sub">Revision {r.version}</div> : null}</div> },
+          dt(r.created_at),
+          { node: <div><b>{r.lead_name}</b><div className="sub mono">{r.lead_phone}</div></div> },
+          r.course_names || `${r.item_count} line${Number(r.item_count) === 1 ? '' : 's'}`,
+          { mono: fmtINR(r.total_minor) },
+          r.valid_until ? dt(r.valid_until) : '—',
+          badge(r.status),
+          { node: <RowBtns items={[
+            ['eye', 'View', () => view(r.id)],
+            // Edit is only legal on a draft; a SENT quote is evidence of what was offered, so the
+            // way to change it is a Revise (a new version), exactly as the detail window does.
+            ...(r.status === 'draft' && can('quotation.update')
+              ? [['pencil', 'Edit', () => view(r.id, 'edit')] as [string, string, () => void]] : []),
+            ...(r.status === 'sent' && can('quotation.create')
+              ? [['refresh', 'Revise', () => view(r.id, 'revise')] as [string, string, () => void]] : []),
+            ['doc', 'PDF', () => openPdf(`/quotations/${r.id}/pdf`)],
+            ...(can('quotation.delete')
+              ? [['trash', 'Delete', () => void del(r)] as [string, string, () => void]] : []),
+          ]} /> },
         ])}
       />
       {modal && <QuotationModal onClose={() => setModal(false)} onSaved={bump} />}
       {openId && (
-        <QuoteDetail id={openId} onClose={() => setOpenId(null)} onChanged={bump}
+        <QuoteDetail id={openId} openEdit={openEdit} onClose={() => { setOpenId(null); setOpenEdit(undefined); }} onChanged={bump}
           onEnrol={(p) => { setOpenId(null); setEnrolPrefill(p); }} />
       )}
       {enrolPrefill && (
         <EnrolmentModal prefill={enrolPrefill} onClose={() => setEnrolPrefill(null)}
           onSaved={() => { setEnrolPrefill(null); bump(); }} />
       )}
+      {bulkModal}
     </>
   );
 }

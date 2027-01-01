@@ -11,8 +11,9 @@ import type { Cell } from './renderer';
 
 export const AUTO_FILTER_SCREENS = new Set([
   'leads/scoring', 'leads/sla', 'leads/fields',
-  // perf/targets has its own filter bar (client 31 Oct, 7)
-  'perf/quotes',
+  // perf/targets has its own filter bar (client 31 Oct, 7), and so does perf/quotes since
+  // FB-2026-103 (30 Dec 2026) — search, status, branch, vertical and a date window, applied by
+  // the server instead of sifting the rows already on the page.
   'engage/wabot', 'engage/wabulk', 'engage/journeys', 'engage/templates', 'engage/smstpl', 'engage/notifevents',
   'finance/discounts', 'calls/recordings',
   'analytics/standard', 'analytics/forecasting',

@@ -7,8 +7,9 @@ import { NumberingService } from '../numbering/numbering.service';
 import { TemplateService } from '../templates/template.service';
 import { MessagingService } from '../messaging/messaging.service';
 import { computeLine, computeTotals, LineComputed, rupeesToMinor } from '../common/money.util';
+import { buildPhoneSearch } from '../common/phone.util';
 import { Letterhead, quotationPdf } from '../pdf/documents';
-import { requireDateString } from '../common/date.util';
+import { assertDateRange, requireDateString } from '../common/date.util';
 import { FinanceSettingsService } from '../finance/finance-settings.service';
 import { PdfAssetService } from '../storage/pdf-asset.service';
 import { DocTemplateService } from '../doctemplates/doc-template.service';
@@ -160,13 +161,36 @@ export class QuotationService {
 
   /* ------------------------------------------------------------------ reads */
 
-  async list(scope: ResolvedScope, f: { status?: string; lead_id?: number; q?: string; limit?: number } = {}) {
+  /**
+   * FB-2026-103 (client, 30 Dec 2026) — "here you can filter date, date wise, search, number".
+   * The Quotations screen had no filter bar of its own; it borrowed the generic auto-filter that
+   * sifts the rows already on the page, so a date range or a number could only ever find what the
+   * first 200 rows happened to contain. These filters are the ones every other money list has:
+   * several statuses at once, branch, vertical, a created-date window and a search box that takes
+   * the quote number, the lead's name OR the lead's mobile (FB-2026-100's rule — "no one remembers
+   * the number"). The window is the IST day the quotation was made, not a UTC timestamp.
+   */
+  async list(scope: ResolvedScope, f: {
+    status?: string; statuses?: string[]; lead_id?: number; q?: string;
+    branch_ids?: number[]; vertical_ids?: number[]; from?: string; to?: string; limit?: number;
+  } = {}) {
     const params: unknown[] = [];
     const where = [`q.deleted_at IS NULL`, this.resolver.buildScopeWhere(scope, QUOTATION_SCOPE_COLS, params)];
-    if (f.status) { params.push(f.status); where.push(`q.status = $${params.length}`); }
+    const statuses = [...(f.statuses ?? []), ...(f.status ? [f.status] : [])].filter(Boolean);
+    if (statuses.length) { params.push(statuses); where.push(`q.status = ANY($${params.length}::varchar[])`); }
     if (f.lead_id) { params.push(Number(f.lead_id)); where.push(`q.lead_id = $${params.length}::bigint`); }
     else where.push(`q.is_current`);     // the list shows the CURRENT revision; a lead's own sheet shows the history
-    if (f.q) { params.push(`%${f.q}%`); where.push(`(q.quote_no ILIKE $${params.length} OR l.full_name ILIKE $${params.length})`); }
+    if (f.branch_ids?.length) { params.push(f.branch_ids); where.push(`q.branch_id = ANY($${params.length}::bigint[])`); }
+    if (f.vertical_ids?.length) { params.push(f.vertical_ids); where.push(`q.vertical_id = ANY($${params.length}::bigint[])`); }
+    const _dr = assertDateRange(f.from, f.to);
+    if (_dr.from) { params.push(_dr.from); where.push(`(q.created_at AT TIME ZONE 'Asia/Kolkata')::date >= $${params.length}::date`); }
+    if (_dr.to) { params.push(_dr.to); where.push(`(q.created_at AT TIME ZONE 'Asia/Kolkata')::date <= $${params.length}::date`); }
+    if (f.q) {
+      params.push(`%${f.q}%`);
+      const like = params.length;
+      const phone = buildPhoneSearch(['l.phone', 'l.whatsapp_phone'], f.q, params);
+      where.push(`(q.quote_no ILIKE $${like} OR l.full_name ILIKE $${like}${phone ? ` OR ${phone}` : ''})`);
+    }
     params.push(Math.min(Number(f.limit ?? 200), 500));
 
     return this.db.query<any>(
@@ -503,13 +527,75 @@ export class QuotationService {
     return { id, status: to };
   }
 
+  /**
+   * FB-2026-103 — the row's Delete. `DELETE /quotations/:id` has existed since Sprint 5 and
+   * nothing in the web ever called it; the screen now does, so the one guard it was missing
+   * matters: **a quotation that has already become an enrolment is not deletable.** The
+   * enrolment keeps `quotation_id` and the Sale Closure screen prints the quote it came from,
+   * so deleting it would leave an enrolment pointing at nothing. It is a soft delete
+   * (`deleted_at`), as everywhere else, so nothing is actually destroyed.
+   */
+  private async convertedEnrolment(id: number): Promise<string | null> {
+    const r = await this.db.one<{ enrolment_no: string }>(
+      `SELECT enrolment_no FROM enrolment WHERE quotation_id = $1::bigint AND deleted_at IS NULL LIMIT 1`,
+      [id],
+    );
+    return r?.enrolment_no ?? null;
+  }
+
   async remove(id: number, me: { id: number }, scope: ResolvedScope) {
     const q = await this.get(id, scope);
+    const enrol = await this.convertedEnrolment(id);
+    if (enrol) {
+      throw new BadRequestException(
+        `${q.quote_no} has already been converted into enrolment ${enrol}, so it cannot be deleted.`);
+    }
     await this.db.query(
       `UPDATE quotation SET deleted_at = now(), deleted_by = $2::bigint WHERE id = $1::bigint`,
       [id, me.id],
     );
     return { id, ok: true };
+  }
+
+  /**
+   * FB-2026-103 — the tick boxes. What the confirmation window shows BEFORE anything happens:
+   * how many of the ticked rows can go and how many are held back, counted by the same rule
+   * `remove()` enforces, so the window can never promise a deletion the delete then refuses.
+   */
+  async bulkDeleteImpact(ids: number[], scope: ResolvedScope) {
+    const clean = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!clean.length) return { total: 0, deletable: 0, blocked: 0 };
+    const params: unknown[] = [clean];
+    const w = this.resolver.buildScopeWhere(scope, QUOTATION_SCOPE_COLS, params);
+    const r = await this.db.one<any>(
+      `SELECT count(*) AS total,
+              count(*) FILTER (WHERE e.id IS NULL)     AS deletable,
+              count(*) FILTER (WHERE e.id IS NOT NULL) AS blocked
+         FROM quotation q
+         LEFT JOIN enrolment e ON e.quotation_id = q.id AND e.deleted_at IS NULL
+        WHERE q.id = ANY($1::bigint[]) AND q.deleted_at IS NULL AND ${w}`,
+      params,
+    );
+    return {
+      total: Number(r?.total ?? 0), deletable: Number(r?.deletable ?? 0), blocked: Number(r?.blocked ?? 0),
+      note: 'A quotation already converted into an enrolment is kept — the enrolment points at it.',
+    };
+  }
+
+  async bulkDelete(ids: number[], me: { id: number }, scope: ResolvedScope) {
+    const clean = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))];
+    if (!clean.length) return { deleted: 0 };
+    const params: unknown[] = [clean, me.id];
+    const w = this.resolver.buildScopeWhere(scope, QUOTATION_SCOPE_COLS, params);
+    const rows = await this.db.query<{ id: string }>(
+      `UPDATE quotation q SET deleted_at = now(), deleted_by = $2::bigint
+        WHERE q.id = ANY($1::bigint[]) AND q.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM enrolment e WHERE e.quotation_id = q.id AND e.deleted_at IS NULL)
+          AND ${w}
+        RETURNING q.id`,
+      params,
+    );
+    return { deleted: rows.length };
   }
 
   /**

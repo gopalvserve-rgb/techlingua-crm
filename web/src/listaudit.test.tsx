@@ -73,6 +73,10 @@ const LISTS: Array<{ name: string; file: string; req: Ctrl[] }> = [
   { name: 'Followups', file: 'dyn.tsx', req: NO_BULK }, // client UAT Aug 2026 — now full multi-select filter treatment like Leads
   { name: 'Audit', file: 'dyn.tsx', req: LOG },
   { name: 'ErrorLogs', file: 'dyn.tsx', req: LOG },
+  // ---- Performance & Conversion · Quotations (FB-2026-103, 1 Jan 2027) ----
+  // It was missing from this list entirely, which is why it could sit on the generic
+  // auto-filter with no serial column, no tick boxes and no row actions and nothing went red.
+  { name: 'Quotations', file: 'sprint5.tsx', req: FULL },
   // ---- Finance · GST Invoices (Phase 3) ----
   { name: 'InvoicesScreen', file: 'invoices.tsx', req: FULL },
   // ---- Finance · Discount Master (dev/103) ----
