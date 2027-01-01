@@ -142,8 +142,28 @@ export class DuesService {
              -- January's column. Total Balance (balance_minor) is untouched and still the whole
              -- outstanding; outstanding_minor stays the row's own figure, because the ageing
              -- buckets, the sorts and the summary tiles all total it.
-             CASE WHEN date_trunc('month', i.due_date) = date_trunc('month', (SELECT d FROM today))
+             --
+             -- FB-2026-101 (client, 30 Dec 2026) — he confirmed the above is right ("this is
+             -- absolutely correct") and then asked for the ARREARS to be added in: "in the current
+             -- due, current month and in the past month if there is a due, then they both should be
+             -- added … suppose someone could not give instalments in November for any reason, that
+             -- amount will disappear in December … past instalments, all the balance which is
+             -- crossed, that and current month, both should be added and shown here." His reason is
+             -- the collection sheet: "how much amount we have to collect in the current month".
+             -- So the test is "less than or equal to" this month, not "equal to": everything due in
+             -- this IST month or any month before it that is still open. A FUTURE instalment is
+             -- still excluded — that is next month's money, and it is what the column was wrong
+             -- about in the first place. Only OPEN instalments reach here at all (the WHERE below
+             -- keeps amount_minor - paid_minor > 0 and drops waived ones), so a past instalment
+             -- that was paid late contributes nothing.
+             -- (No backticks in this comment: the whole statement is a template literal.)
+             CASE WHEN date_trunc('month', i.due_date) <= date_trunc('month', (SELECT d FROM today))
                   THEN (i.amount_minor - i.paid_minor) ELSE 0 END AS current_due_minor,
+             -- FB-2026-101 — the ARREARS part of the figure above, so the column can say how much
+             -- of it is already overdue ("you have to write the line according to that") instead of
+             -- the screen quietly growing a bigger number than the month's instalment.
+             CASE WHEN date_trunc('month', i.due_date) < date_trunc('month', (SELECT d FROM today))
+                  THEN (i.amount_minor - i.paid_minor) ELSE 0 END AS past_due_minor,
              -- enrolment-level Balance (Total payable − everything receipted on the enrolment), so the
              -- Fee Management "Balance" column is the true outstanding. Total payable = Net + Exam fee
              -- (dev/140 item 3): the exam fee is collectible, so it counts in the Balance.
@@ -219,7 +239,9 @@ export class DuesService {
              -- he receipted 15,000 on camera). The row still appears, still ages and still totals —
              -- only the "what is to be paid this month" column stops guessing. Set the fee plan up
              -- with the Fee setup action on the row and the instalments start filling it in.
+             -- FB-2026-101 — with no plan there are no past instalments either, so no arrears.
              0::bigint AS current_due_minor,
+             0::bigint AS past_due_minor,
              COALESCE(pr.paid_minor, 0) AS enrolment_paid_minor,
              ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) AS balance_minor,
              ((SELECT d FROM today) - COALESCE(e.start_date, e.created_at::date)) AS days_overdue
@@ -318,6 +340,8 @@ export class DuesService {
              COALESCE(pr.paid_minor, 0) AS paid_minor,
              0::bigint AS outstanding_minor,
              0::bigint AS current_due_minor,
+             -- FB-2026-101 — a fully paid enrolment is in arrears on nothing.
+             0::bigint AS past_due_minor,
              COALESCE(pr.paid_minor, 0) AS enrolment_paid_minor,
              ((e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) - COALESCE(pr.paid_minor, 0)) AS balance_minor,
              -1 AS days_overdue

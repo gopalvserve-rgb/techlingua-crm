@@ -114,7 +114,8 @@ describe('FB-2026-093 — the column and the export read the new figure', () => 
   });
 
   it('a zero says which month it is about, so it reads as an answer not an empty cell', () => {
-    expect(SRC).toContain('nothing due in {istMonthShort()}');
+    // FB-2026-101 widened the figure to "up to this month" (arrears included), so the zero says so.
+    expect(SRC).toContain('nothing due up to {istMonthShort()}');
     expect(SRC).toContain("month: 'short', timeZone: 'Asia/Kolkata'");
   });
 

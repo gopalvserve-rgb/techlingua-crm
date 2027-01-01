@@ -55,9 +55,12 @@ describe('FB-2026-093 — Current Due is this month\'s instalment, not the whole
     expect(sql).toContain('(i.amount_minor - i.paid_minor) AS outstanding_minor');
   });
 
-  it('an instalment counts only when its due date is in the CURRENT month', async () => {
+  it('an instalment counts when its due date is in the current month OR an earlier one (FB-2026-101)', async () => {
+    // FB-2026-101 (30 Dec) widened this deliberately: he confirmed the month rule was right and
+    // asked for the arrears to be added in. A FUTURE instalment is still excluded, which is the
+    // half of FB-2026-093 that must keep holding.
     const sql = await listSql();
-    expect(sql).toMatch(/CASE WHEN date_trunc\('month', i\.due_date\) = date_trunc\('month', \(SELECT d FROM today\)\)[\s\S]*?THEN \(i\.amount_minor - i\.paid_minor\) ELSE 0 END AS current_due_minor/);
+    expect(sql).toMatch(/CASE WHEN date_trunc\('month', i\.due_date\) <= date_trunc\('month', \(SELECT d FROM today\)\)[\s\S]*?THEN \(i\.amount_minor - i\.paid_minor\) ELSE 0 END AS current_due_minor/);
   });
 
   it('"this month" is the IST month — the comparison never reads a UTC clock', async () => {

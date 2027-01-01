@@ -642,8 +642,11 @@ export function FeeDuesScreen() {
           fee_plan: r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '',
           instalments_due: r.due_count ?? 1,
           // FB-2026-093 — the export has to carry the same figure the column shows, or a printed
-          // sheet disagrees with the screen.
+          // sheet disagrees with the screen. FB-2026-101: that figure is now this month PLUS the
+          // arrears ("if I export this data, how much amount we have to collect in the current
+          // month"), and the overdue part rides along as its own column so the sheet can be worked.
           current_due: (Number(r.current_due_minor ?? 0) / 100).toFixed(2),
+          overdue_included: (Number(r.past_due_minor ?? 0) / 100).toFixed(2),
           total_balance: (Number(r.balance_minor ?? r.outstanding_minor) / 100).toFixed(2),
           status: r.course_status_label || r.course_status || '',
           ageing: (BUCKET_BADGE[r.bucket]?.[0]) ?? r.bucket, days_overdue: r.overdue_days,
@@ -677,17 +680,24 @@ export function FeeDuesScreen() {
             })() },
           { mono: fmtINR(Number(r.net_fee_minor ?? r.amount_minor)) },
           r.plan_label ?? PLAN_WORDS[r.fee_plan] ?? r.fee_plan ?? '—',
-          // FB-2026-093 (26 Dec 2026) — Current Due is what falls due in THIS calendar month, and
-          // nothing when no instalment falls in it ("if the payment does not come in that month
-          // then it will show zero … in January it will automatically add there"). It used to be
-          // the row's whole outstanding, which on an enrolment with no plan was a second copy of
-          // Total Balance. The zero carries the month by name, so it reads as an answer rather
-          // than as an empty cell.
+          // FB-2026-093 (26 Dec 2026) — Current Due is what falls due in THIS calendar month, not
+          // the row's whole outstanding (which on an enrolment with no plan was a second copy of
+          // Total Balance). FB-2026-101 (30 Dec 2026) then added the ARREARS to it: "current month
+          // and in the past month if there is a due, then they both should be added … suppose
+          // someone could not give instalments in November, that amount will disappear in
+          // December". So the figure is everything due up to and including this month, and the
+          // cell says how much of it is already overdue — the month's own instalment and three
+          // months of arrears must not read as one anonymous number. A FUTURE instalment is still
+          // left out. The zero names the month, so it reads as an answer, not an empty cell.
           { node: (() => {
               const cur = Number(r.current_due_minor ?? 0);
-              return cur > 0
-                ? <b className="mono" data-testid={`dues-current-${r.due_id}`}>{fmtINR(cur)}</b>
-                : <span data-testid={`dues-current-${r.due_id}`}><b className="mono">{fmtINR(0)}</b><div className="sub">nothing due in {istMonthShort()}</div></span>;
+              const past = Number(r.past_due_minor ?? 0);
+              if (cur <= 0) {
+                return <span data-testid={`dues-current-${r.due_id}`}><b className="mono">{fmtINR(0)}</b><div className="sub">nothing due up to {istMonthShort()}</div></span>;
+              }
+              return <span data-testid={`dues-current-${r.due_id}`}><b className="mono">{fmtINR(cur)}</b>{
+                past > 0 ? <div className="sub" style={{ color: 'var(--bad)' }}>incl. {fmtINR(past)} overdue</div>
+                  : <div className="sub">{istMonthShort()} instalment</div>}</span>;
             })(), sort: Number(r.current_due_minor ?? 0) },
           // Total Balance = enrolment-level Net − everything receipted; also show paid-to-date
           // (client 30-Aug). FB-2026-077 (16 Dec 2026): "the name of this column is due fee, you can
@@ -754,12 +764,22 @@ export function groupDuesByEnrolment(rs: any[]): any[] {
     // showing equal": summing every open instalment of the enrolment into `outstanding_minor`
     // makes the Current Due column the whole outstanding by construction, on a planned enrolment
     // just as much as on an unplanned one. `current_due_minor` is summed too, but each row only
-    // contributes when ITS instalment falls in the current IST month, so the fold gives this
-    // month's instalment(s) and nothing else.
-    if (!g) { by.set(k, { ...r, due_count: 1, outstanding_minor: Number(r.outstanding_minor ?? 0), current_due_minor: Number(r.current_due_minor ?? 0) }); continue; }
+    // contributes when ITS instalment falls in the current IST month OR an earlier one
+    // (FB-2026-101), so the fold gives this month's instalment(s) plus the arrears and nothing
+    // from the future. `past_due_minor` is folded the same way so the cell can name the arrears.
+    if (!g) {
+      by.set(k, {
+        ...r, due_count: 1,
+        outstanding_minor: Number(r.outstanding_minor ?? 0),
+        current_due_minor: Number(r.current_due_minor ?? 0),
+        past_due_minor: Number(r.past_due_minor ?? 0),
+      });
+      continue;
+    }
     g.due_count += 1;
     g.outstanding_minor += Number(r.outstanding_minor ?? 0);
     g.current_due_minor = Number(g.current_due_minor ?? 0) + Number(r.current_due_minor ?? 0);
+    g.past_due_minor = Number(g.past_due_minor ?? 0) + Number(r.past_due_minor ?? 0);
     if (Number(r.overdue_days ?? 0) > Number(g.overdue_days ?? 0)) { g.overdue_days = r.overdue_days; g.bucket = r.bucket; }
   }
   return order.map((k) => by.get(k)).filter(Boolean);
