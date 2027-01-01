@@ -6811,7 +6811,11 @@ export function StudentDetailModal({ student, onClose, onChanged, onEdit, initia
                     renderCell(paymentStatusCell(Number(e.outstanding_minor ?? 0) <= 0 ? 'Paid' : Number(e.paid_minor ?? 0) > 0 ? 'Partial' : 'Unpaid')),
                     <>{renderCell(studentStatusCell(e.course_status))}{e.status === 'cancelled' && e.course_status !== 'cancelled' ? <div className="sub" style={{ fontSize: 10 }}>revenue excl.</div> : null}</>,
                     e.batch_name ?? '—',
-                    e.start_date ? dt(e.start_date) : dt(e.created_at),
+                    // FB-2026-102 (client, 31 Dec 2026) — "Enrolled" is the day the enrolment was
+                    // MADE, the same date Admissions & Enrolment and Fee Management print. It used
+                    // to prefer `start_date`, the course/plan start date the Fee setup form writes,
+                    // so setting the first instalment to 2 January moved this column to 2 January.
+                    dt(e.created_at),
                     <span className="sub">{String(e.effective_lms_access ?? '').toUpperCase()}</span>,
                     <span className="enrol-acts" data-testid={`enrol-acts-${e.id}`}>
                       {/* Client Aug 2026 (#4a) — read-only View, visible to everyone (incl. users
@@ -8290,7 +8294,11 @@ export function ViewEnrolmentModal({ enrolment: e, studentId, onClose }: { enrol
           ['Due Fee', <b style={{ color: enrolmentDueMinor(e) > 0 ? '#b91c1c' : '#15803d' }} data-testid="enrol-view-due">{money(enrolmentDueMinor(e))}</b>],
           ['Status', e.course_status ? renderCell(studentStatusCell(e.course_status)) : '—'],
           ['Batch', e.batch_name ?? '—'],
-          ['Start / Created', e.start_date ? dt(e.start_date) : dt(e.created_at)],
+          // FB-2026-102 — one row that said "Start / Created" and showed whichever existed was
+          // exactly the confusion he filmed. They are two different dates and both are worth
+          // seeing: when the enrolment was made, and when the course/plan starts.
+          ['Enrolment Date', dt(e.created_at)],
+          ['Course start date', e.start_date ? dt(e.start_date) : '—'],
           ['LMS Access', <span className="sub">{String(e.effective_lms_access ?? '').toUpperCase() || '—'}</span>],
         ]} />
       </div>

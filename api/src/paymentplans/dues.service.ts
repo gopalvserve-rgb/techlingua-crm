@@ -114,7 +114,21 @@ export class DuesService {
                 FROM payment_plan cp
                WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
                ORDER BY cp.id DESC LIMIT 1) AS plan_label,
-             COALESCE(e.start_date, e.created_at::date) AS enrolment_date,
+             -- FB-2026-102 (client, 31 Dec 2026): "any enrollment date or next due date is the
+             -- same ... the enrollment date is December 31st, 2026 ... this is the table of the
+             -- enrollment [Admissions & Enrolment] and this is the table of the enrollment [Fee
+             -- Management], both should be the same. This is a very big problem."
+             -- It was COALESCE(e.start_date, e.created_at::date). start_date is the enrolment's
+             -- COURSE START date, which the Fee setup form writes from the plan's start date --
+             -- so the moment he set the first instalment to 2 January, the column headed
+             -- "Enrolment Date" read 2 January too. 3 of the 13 live active enrolments have a
+             -- start_date, and on every one of them it equals the first instalment's due date.
+             -- Admissions & Enrolment has always printed created_at (the day the enrolment was
+             -- made) and so has the Course Enrollment list, so this column now reads the same
+             -- source as they do. No stored date moves; start_date keeps its own meaning and
+             -- is still what the Fee setup form edits.
+             -- (No backticks in this comment: the whole statement is a template literal.)
+             e.created_at::date AS enrolment_date,
              i.due_date, i.amount_minor, i.paid_minor,
              (i.amount_minor - i.paid_minor) AS outstanding_minor,
              -- FB-2026-093 (client, 26 Dec 2026): "current due and total balance, both are showing
@@ -179,7 +193,21 @@ export class DuesService {
                 FROM payment_plan cp
                WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
                ORDER BY cp.id DESC LIMIT 1) AS plan_label,
-             COALESCE(e.start_date, e.created_at::date) AS enrolment_date,
+             -- FB-2026-102 (client, 31 Dec 2026): "any enrollment date or next due date is the
+             -- same ... the enrollment date is December 31st, 2026 ... this is the table of the
+             -- enrollment [Admissions & Enrolment] and this is the table of the enrollment [Fee
+             -- Management], both should be the same. This is a very big problem."
+             -- It was COALESCE(e.start_date, e.created_at::date). start_date is the enrolment's
+             -- COURSE START date, which the Fee setup form writes from the plan's start date --
+             -- so the moment he set the first instalment to 2 January, the column headed
+             -- "Enrolment Date" read 2 January too. 3 of the 13 live active enrolments have a
+             -- start_date, and on every one of them it equals the first instalment's due date.
+             -- Admissions & Enrolment has always printed created_at (the day the enrolment was
+             -- made) and so has the Course Enrollment list, so this column now reads the same
+             -- source as they do. No stored date moves; start_date keeps its own meaning and
+             -- is still what the Fee setup form edits.
+             -- (No backticks in this comment: the whole statement is a template literal.)
+             e.created_at::date AS enrolment_date,
              COALESCE(e.start_date, e.created_at::date) AS due_date,
              (e.net_fee_minor + COALESCE(e.exam_fee_minor, 0)) AS amount_minor,
              COALESCE(pr.paid_minor, 0) AS paid_minor,
@@ -265,7 +293,21 @@ export class DuesService {
                 FROM payment_plan cp
                WHERE cp.enrolment_id = e.id AND cp.deleted_at IS NULL AND cp.status IN ('active', 'completed')
                ORDER BY cp.id DESC LIMIT 1) AS plan_label,
-             COALESCE(e.start_date, e.created_at::date) AS enrolment_date,
+             -- FB-2026-102 (client, 31 Dec 2026): "any enrollment date or next due date is the
+             -- same ... the enrollment date is December 31st, 2026 ... this is the table of the
+             -- enrollment [Admissions & Enrolment] and this is the table of the enrollment [Fee
+             -- Management], both should be the same. This is a very big problem."
+             -- It was COALESCE(e.start_date, e.created_at::date). start_date is the enrolment's
+             -- COURSE START date, which the Fee setup form writes from the plan's start date --
+             -- so the moment he set the first instalment to 2 January, the column headed
+             -- "Enrolment Date" read 2 January too. 3 of the 13 live active enrolments have a
+             -- start_date, and on every one of them it equals the first instalment's due date.
+             -- Admissions & Enrolment has always printed created_at (the day the enrolment was
+             -- made) and so has the Course Enrollment list, so this column now reads the same
+             -- source as they do. No stored date moves; start_date keeps its own meaning and
+             -- is still what the Fee setup form edits.
+             -- (No backticks in this comment: the whole statement is a template literal.)
+             e.created_at::date AS enrolment_date,
              -- the last date money was scheduled for, so "Next Due Date" is not blank on a
              -- settled row; an enrolment that never had a plan falls back to its own date.
              COALESCE((SELECT max(i.due_date) FROM installment i
