@@ -16,7 +16,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react';
 import { FinanceDashboard, OVERDUE_BUCKETS } from './invoices';
 import { ScreenCtx } from './dyn';
-import { presetRange } from './daterange';
+import { DR_PRESETS, matchPreset, presetRange } from './daterange';
 
 vi.mock('./auth', () => ({ useAuth: () => ({ can: () => true, me: { user: { id: 3, name: 'Asha Rao' } } }) }));
 vi.mock('./scope', () => ({ useScope: () => ({ scope: {} }) }));
@@ -120,7 +120,14 @@ describe('FB-2026-031 — the Finance Dashboard the client drew', () => {
   it('opens on a period (this month) and says so, with the All Branches chip', async () => {
     mount();
     await waitFor(() => expect(screen.getByText('Total Collection')).toBeTruthy());
-    expect(screen.getByText(/Financial overview . This Month/)).toBeTruthy();
+    // The caption names the preset the OPENING WINDOW matches. On the 1st of a month "this
+    // month" and "today" are the same single day, so `matchPreset` legitimately answers Today —
+    // which is why this line read red by itself on 1 Jan 2027. Take the label from the window
+    // rather than hard-coding one, and keep asserting that the window really is this month
+    // (the `from=` check below is the part that would catch an opening range regression).
+    const label = DR_PRESETS.find((p) => p.key === matchPreset(presetRange('month')))!.label;
+    expect(screen.getByText(new RegExp(`Financial overview . ${label}`))).toBeTruthy();
+    expect(['This Month', 'Today']).toContain(label);
     expect(screen.getByTestId('fin-branch-chip').textContent).toBe('All Branches');
     const m = presetRange('month');
     await waitFor(() => expect(urls.some((u) => u.startsWith('/finance/dashboard') && u.includes('from=' + m.from))).toBe(true));
