@@ -61,9 +61,11 @@ export const KIND_DEFAULTS: Record<string, { prefix: string; reset: string; labe
   lead:      { prefix: 'LD-', reset: 'none', label: 'Leads (not currently numbered)' },
   // Support & Tickets (migration 037) — SUP-#### staff tickets.
   support:   { prefix: 'SUP-', reset: 'none', label: 'Support tickets' },
-  // Phase 2 — Students & Academics. `student` mints the Student ID (STU-), `enrollment`
-  // the academic Enrollment No (EN-). Both allocate per branch/vertical if a more specific
-  // series row exists, org-wide otherwise (the same MOST-SPECIFIC-WINS rule as everything else).
+  // Phase 2 — Students & Academics. `student` mints the Student ID, `enrollment` the academic
+  // Enrollment No (EN-). Both allocate per branch/vertical if a more specific series row exists,
+  // org-wide otherwise (the same MOST-SPECIFIC-WINS rule as everything else).
+  // FB-2026-097: this series is THE Student ID the client is shown (student.customer_no), not
+  // just the internal record number — a branch row here is what makes that branch count on its own.
   student:    { prefix: 'STU-', reset: 'none', label: 'Student IDs' },
   enrollment: { prefix: 'EN-',  reset: 'none', label: 'Enrollment numbers' },
   // Phase 2 ERP Batch 2 (Learning) — CERT-#### certificate serials, reset yearly.
@@ -149,7 +151,10 @@ export const CODED_DEFAULT: CodedCfg = { include_year: true, padding: 3 };
 
 /** Where a coded series takes its CODE from, in the words the screen uses. */
 export const CODED_SCOPE_DEF: Record<CodedScope, { label: string; codeFrom: string }> = {
-  student:   { label: 'Student IDs (code-based)',    codeFrom: 'the Student ID centre code in Settings' },
+  // FB-2026-097: new Student IDs are taken from the branch's own `student` numbering series, so
+  // this coded series is only the fallback for an org with no student series at all. It stays on
+  // the screen because it still describes the IDs already issued under the old scheme.
+  student:   { label: 'Student IDs (old centre-code series — fallback only)', codeFrom: 'the Student ID centre code in Settings' },
   roll:      { label: 'Roll Numbers',                codeFrom: "the vertical's Code in Masters › Verticals" },
   enrolment: { label: 'Enrolment Numbers',           codeFrom: "the course's Code in Masters › Courses" },
 };

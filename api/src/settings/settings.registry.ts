@@ -102,24 +102,27 @@ export const SETTING_GROUPS: SettingGroup[] = [
   },
   {
     key: 'numbering_series', label: 'Numbering series', icon: 'doc', editor: 'numbering',
-    blurb: 'Prefix and next number for quotations, enrolments, fee receipts and invoices. '
-      + 'A branch or vertical series overrides the org-wide one — most specific wins, the same rule the SLA policies use.',
+    blurb: 'Prefix and next number for Student IDs, quotations, enrolments, fee receipts and invoices. '
+      + 'A branch or vertical series overrides the org-wide one — most specific wins, the same rule the SLA policies use. '
+      + 'The "Student IDs" series is what every new Student ID is taken from, so each branch with a row of its own '
+      + 'runs its own count; IDs already issued are never renumbered.',
   },
   {
-    // Client ID re-model (dev/97). The FIXED org/centre code that prefixes every Student ID
-    // (`<CENTRE_CODE>-<YEAR>-<NNN>`, e.g. VP001-2026-001). A single value set once here — NOT
-    // derived per branch. Changing it affects NEW Student IDs only; existing IDs are stable.
-    // FB-2026-021: the client read this card as a SECOND place to set up Student IDs and
-    // asked for it to be removed. It is not a duplicate — it is the only thing that supplies
-    // the <CENTRE> part of every new Student ID, so removing it would silently fall every
-    // future Student ID back to the built-in VP001. The wording now says exactly that.
-    key: 'student_centre_code', label: 'Student ID centre code', icon: 'doc',
-    blurb: 'This is NOT a second Student ID setup — it is the one value that fills the CENTRE part of '
-      + 'the Student ID a new student is given: CENTRE-YEAR-NNN, e.g. VP001-2026-001. The year and the '
-      + 'running number are automatic. One value for the whole organisation; changing it changes only the '
-      + 'Student IDs created afterwards, never the IDs students already have.',
+    // Client ID re-model (dev/97) — the org-wide centre code that USED to prefix every Student ID
+    // (`<CENTRE_CODE>-<YEAR>-<NNN>`, e.g. VP001-2026-001).
+    // FB-2026-021: the client read this card as a SECOND place to set up Student IDs and asked for
+    // it to be removed. FB-2026-097 then showed WHY that reading was right — he configures his
+    // branch prefixes under Numbering series and expected those to drive the Student ID, which is
+    // now what happens. This card is therefore no longer a second setup: it is a FALLBACK only, for
+    // an organisation that has no "Student IDs" numbering series at all. It is not deleted because
+    // it is the record of the <CENTRE> part of every ID already issued under the old scheme.
+    key: 'student_centre_code', label: 'Student ID centre code (fallback)', icon: 'doc',
+    blurb: 'New Student IDs come from the "Student IDs" series under Numbering series, branch by branch — '
+      + 'this value is only the fallback, used when no Student IDs series exists at all. It is also the '
+      + 'centre part of the IDs issued under the old scheme (CENTRE-NNN, e.g. VP001-0048), which are never '
+      + 'renumbered. To change what a branch issues, edit that branch\'s row under Numbering series.',
     fields: [
-      { key: 'code', label: 'Centre code', type: 'text', hint: 'Uppercase, no spaces, e.g. VP001 — it becomes the first part of every new Student ID.' },
+      { key: 'code', label: 'Centre code', type: 'text', hint: 'Uppercase, no spaces, e.g. VP001 — used only when no Student IDs numbering series exists.' },
     ],
   },
   {

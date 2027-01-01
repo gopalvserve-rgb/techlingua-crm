@@ -1,4 +1,5 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import type { PoolClient } from 'pg';
 import { staffEvents } from '../notifications/staff-events.service';
 import { trainingMode } from '../common/training-mode';
 import { resolveCustomCourse } from '../courses/custom-course';
@@ -188,14 +189,50 @@ export class StudentService {
     return Number(r.id);
   }
 
-  /** The FIXED org/centre code that prefixes every Student ID (`<CENTRE_CODE>-<YEAR>-<NNN>`).
-   *  Set once in Settings › Student ID centre code (`app_setting.student_centre_code`), NOT
-   *  derived per branch. Defaults to VP001 so a fresh DB never fails to mint a Student ID. */
+  /** The org/centre code the OLD Student ID series used (`<CENTRE_CODE>-<YEAR>-<NNN>`), set in
+   *  Settings › Student ID centre code (`app_setting.student_centre_code`). **Since FB-2026-097
+   *  this is only the FALLBACK** — see `mintStudentIds` — used by an organisation that has no
+   *  student numbering series at all. Defaults to VP001 so a fresh DB never fails to mint an ID. */
   private async centreCode(): Promise<string> {
     const row = await this.db.one<{ value: any }>(`SELECT value FROM app_setting WHERE key = 'student_centre_code'`);
     const raw: any = row?.value;
     const v = typeof raw === 'string' ? raw : (raw && typeof raw === 'object' ? (raw.code ?? raw.value ?? '') : '');
     return String(v || 'VP001').trim().toUpperCase() || 'VP001';
+  }
+
+  /**
+   * FB-2026-097 (client, 27 Dec 2026) — **the Student ID follows the BRANCH, not one global
+   * sequence.** "We had already told from the beginning that we need branch wise … this branch is
+   * called Vikaspuri, so whatever prefix we have set, the number is set … whether we are in
+   * Vikaspuri or Janakpuri or Najafgarh, this sequence will not continue [separately]. This is
+   * very confusing."
+   *
+   * The Student ID is now minted by the **student numbering series for that student's branch and
+   * vertical** (Administration › Settings › Numbering series), most specific wins: a
+   * (branch, vertical) row beats a branch row beats the org-wide one — the same rule every other
+   * series already follows. That row is the thing he configures on screen; it carries his prefix,
+   * his padding and its OWN next number, so a branch with a row of its own runs its own count
+   * (Vikaspuri `VP-0116`, Najafgarh `NJF-0001`) instead of sharing the org-wide counter.
+   *
+   * It also ends the FB-2026-073 complaint of two counters that look like one series: the internal
+   * record number (`student_no`) and the Student ID (`customer_no`) are now the SAME allocation,
+   * so a branch burns ONE number per student instead of two that drift apart.
+   *
+   * **NOTHING ALREADY ISSUED IS RENUMBERED.** There is no migration and no backfill — every
+   * student who already holds a Student ID keeps exactly the ID they were given; only the next one
+   * minted takes its branch's series. The old centre-code series (`<CENTRE_CODE>-<NNN>`) stays as
+   * the fallback for an organisation that has no student series row at all, so a database that has
+   * never seen the Numbering series screen mints exactly what it minted before.
+   */
+  private async mintStudentIds(
+    c: PoolClient, branchId: number | null, verticalId: number | null,
+  ): Promise<{ studentNo: string; customerNo: string }> {
+    const series = await this.numbering.resolve('student', branchId, verticalId);
+    const studentNo = await this.numbering.allocate('student', { branch_id: branchId, vertical_id: verticalId }, c);
+    const customerNo = series
+      ? studentNo
+      : await this.numbering.allocateCoded('student', await this.centreCode(), c);
+    return { studentNo, customerNo };
   }
 
   /** ITEM 4 — resolve an enrolment's discount from the form. A discount is EITHER an amount
@@ -1572,13 +1609,12 @@ export class StudentService {
       throw new BadRequestException('Invalid batch.');
     }
 
-    const centreCode = await this.centreCode();
     const out = await this.db.tx(async (c) => {
-      const studentNo = await this.numbering.allocate('student', { branch_id: branchId, vertical_id: verticalId }, c);
+      // Student ID — the BRANCH's own numbering series (FB-2026-097). One allocation for both the
+      // internal record number and the Student ID, so a branch burns one number per student.
+      const { studentNo, customerNo } = await this.mintStudentIds(c, branchId, verticalId);
       const enrollmentNo = manualEnrollment
         ?? await this.numbering.allocate('enrollment', { branch_id: branchId, vertical_id: verticalId }, c);
-      // Student ID (customer id) — <CENTRE_CODE>-<YEAR>-<NNN>, one per student (client ID re-model).
-      const customerNo = await this.numbering.allocateCoded('student', centreCode, c);
       const allCols = [...cols, 'student_no', 'enrollment_no', 'customer_no'];
       const allVals = [...vals, studentNo, enrollmentNo, customerNo];
       const ph = allCols.map((_, i) => `$${i + 1}`).join(', ');
@@ -1695,14 +1731,13 @@ export class StudentService {
     const orgId = await this.orgId();
     const courseId = (enrolment?.course_id ?? lead.course_id) ? Number(enrolment?.course_id ?? lead.course_id) : null;
     const ownerId = lead.owner_id ? Number(lead.owner_id) : me.id;
-    const centreCode = await this.centreCode();
 
     try {
       const out = await this.db.tx(async (c) => {
-        const studentNo = await this.numbering.allocate('student', { branch_id: Number(lead.branch_id), vertical_id: Number(lead.vertical_id) }, c);
+        // Student ID — the BRANCH's own numbering series (FB-2026-097), the same allocation as the
+        // internal record number. The lead's branch and vertical are what the series is resolved on.
+        const { studentNo, customerNo } = await this.mintStudentIds(c, Number(lead.branch_id), Number(lead.vertical_id));
         const enrollmentNo = await this.numbering.allocate('enrollment', { branch_id: Number(lead.branch_id), vertical_id: Number(lead.vertical_id) }, c);
-        // Student ID (customer id) — <CENTRE_CODE>-<YEAR>-<NNN>, one per student (client ID re-model).
-        const customerNo = await this.numbering.allocateCoded('student', centreCode, c);
         const ins = await c.query<{ id: string }>(
           `INSERT INTO student (org_id, lead_id, enrolment_id, student_no, enrollment_no, customer_no, full_name,
                                 phone, whatsapp_phone, alt_phone, email,
