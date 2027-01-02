@@ -42,7 +42,7 @@ import { ImpactList, ImpactReport, useDelete } from './deletemodal';
 import { APP, isModuleHidden, type KpiItem } from './specs';
 import { useScope } from './scope';
 import { DateRange, presetRange, matchPreset, fmtDMYIST, fmtDateTimeIST, istDay } from './daterange';
-import { ContactQuickActions } from './contactactions';
+import { ContactQuickActions, PhoneActions } from './contactactions';
 import { FollowupFilter, FollowupValue, FU_PRESETS } from './followupfilter';
 import { StageConfigurator } from './stageconfig';
 import LeadImport from './leadimport';
@@ -2364,6 +2364,15 @@ function Followups() {
   const list = useFetch<any[]>(withScope(`/follow-ups?${fKey}`, sp), [fKey, refreshTick, scopeKey]);
   const rows = (list.data ?? []).map((fx) => ({ leadId: fx.lead_id, id: Number(fx.id), name: `${fx.lead_name}${fx.lead_deleted ? ' (deleted)' : ''} · ${fmtDT(fx.scheduled_at)}`, row: [
     { node: <span className="nm">{dn(fx.lead_name, fx.lead_deleted)}</span> } as Cell,
+    // FB-2027-106 (client, 2 Jan 2027) — "its phone and action column is also given there … call
+    // from there, copy, WhatsApp, message … the number should be here. Now see how this number
+    // will be known … I will have to do more from here, more from the inside. So here, after the
+    // lead, print it here." The follow-up IS the call: the list named who to ring and then made
+    // you open the lead to find the number. The cell is the same PhoneActions every money screen
+    // has carried since FB-2026-065, on the same data the list already fetches (`lead_phone` /
+    // `lead_whatsapp_phone` have always been in the response) — so nothing new is queried.
+    { node: <PhoneActions phone={fx.lead_phone} whatsapp={fx.lead_whatsapp_phone} />,
+      sort: String(fx.lead_phone ?? '') } as Cell,
     { b: [fx.type_name || 'Follow-up', fx.type_name === 'WhatsApp' ? 'b-green' : 'b-indigo'] } as Cell,
     { node: <PrioSelect id={Number(fx.id)} value={fx.priority} onChanged={bump} disabled={!canEdit} /> } as Cell,
     fx.owner_name || '—',
@@ -2428,7 +2437,7 @@ function Followups() {
           </button>
         )}
       </div>
-      <TableCard fill title="Follow-ups" more={<ListActions onExport={() => downloadObjectsCsv('follow-ups.csv', list.data ?? [])} onRefresh={() => list.reload()} />} cols={['Lead', 'Type', 'Priority', 'Lead Counsellor', 'Due', 'Status', 'Disposition', 'Actions']}
+      <TableCard fill title="Follow-ups" more={<ListActions onExport={() => downloadObjectsCsv('follow-ups.csv', list.data ?? [])} onRefresh={() => list.reload()} />} cols={['Lead', 'Phone', 'Type', 'Priority', 'Lead Counsellor', 'Due', 'Status', 'Disposition', 'Actions']}
         rows={rows.map((r) => [...r.row, rowActions({
           onView: () => openLead(r.leadId),
           onDelete: canDelete ? () => del.openDelete(r.id, r.name) : undefined,

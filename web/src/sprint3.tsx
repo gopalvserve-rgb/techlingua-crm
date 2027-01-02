@@ -10,6 +10,7 @@ import { api } from './api';
 import { askConfirm } from './askdialog';
 import { useAuth } from './auth';
 import { Ic } from './icons';
+import { PhoneActions } from './contactactions';
 import { Cell, HBars, Kpis, TableCard, TempBadge, renderCell } from './renderer';
 import { toast, useFetch, useRef_, selectableUsers } from './refdata';
 import { ConfirmModal, DetailModal, KV, Section, fmtFull, rowActions } from './rowactions';
@@ -566,9 +567,14 @@ export function Sla() {
         title="SLA breaches — manager view"
         listKey="sla-breaches"
         icon="clock"
-        cols={['Lead', 'Lead Counsellor', 'Policy', 'Stage', 'Target', 'Overdue by', 'Score']}
+        cols={['Lead', 'Phone', 'Lead Counsellor', 'Policy', 'Stage', 'Target', 'Overdue by', 'Score']}
         rows={rows.map((b) => [
           { node: <span className="nm">{b.lead_name}</span> } as Cell,
+          // FB-2027-109 (client, 2 Jan 2027) - "then print the same number. The number and the
+          // action … after the lead, I will show you the action and mobile number." A breach
+          // list whose whole point is that nobody called yet made you open the lead to find the
+          // number. Same cell as the follow-ups list (FB-2027-106) and the money screens.
+          { node: <PhoneActions phone={b.lead_phone} whatsapp={b.lead_whatsapp_phone} /> } as Cell,
           b.owner_name || 'Unassigned',
           b.policy_name,
           b.stage_name || '—',

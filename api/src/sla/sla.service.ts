@@ -377,7 +377,14 @@ export class SlaService implements OnModuleInit {
       `SELECT s.id, s.lead_id, s.metric, s.started_at, s.due_at, s.breached_at, s.satisfied_at,
               GREATEST(0, EXTRACT(EPOCH FROM (COALESCE(s.satisfied_at, now()) - s.due_at))::int) AS overdue_seconds,
               p.name AS policy_name, p.threshold_minutes,
-              l.full_name AS lead_name, l.phone AS lead_phone, l.temperature, l.score,
+              -- FB-2027-106 / FB-2027-109 (client, 2 Jan 2027) - the breach list gets the number
+              -- and the quick actions, so a breached clock can be answered from the row. The
+              -- WhatsApp number rides along because the action strip offers WhatsApp as well as
+              -- a call; the phone column alone would silently send WhatsApp to the wrong number
+              -- on a lead that carries a separate one.
+              -- (No backticks in this comment: the whole statement is a template literal.)
+              l.full_name AS lead_name, l.phone AS lead_phone, l.whatsapp_phone AS lead_whatsapp_phone,
+              l.temperature, l.score,
               u.name AS owner_name, l.owner_id, b.name AS branch_name, st.name AS stage_name
          FROM lead_sla s
          JOIN sla_policy p ON p.id = s.policy_id
