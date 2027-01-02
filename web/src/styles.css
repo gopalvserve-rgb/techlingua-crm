@@ -4,6 +4,21 @@
 :root{
   --font-display:'Sora',system-ui,sans-serif;--font-body:'Inter',system-ui,sans-serif;--font-mono:'Spline Sans Mono',ui-monospace,monospace;
   --r-sm:8px;--r-md:12px;--r-lg:16px;--sb-w:264px;--tb-h:58px;
+  /* FB-2026-101 (client, 1 Jan 2027) - 'aapne ye "When arrears are in it, a red line underneath
+   * reads incl. X overdue" but ye red line nahi dikh raha hai'. The line WAS rendered; it simply
+   * had no colour. Fee Management asks for `var(--bad)`, and NOTHING in this file ever defined
+   * `--bad` - so the declaration was invalid and the text fell back to the muted `.sub` grey.
+   * Nine more names were being used the same way and dropped the same way, and on a bar or a
+   * border that is not a wrong colour but NOTHING AT ALL: `background: var(--green)` paints no
+   * bar, `1px solid var(--line)` draws no rule. The "Dues by branch" bars on his own screen are
+   * `var(--cyan)`. These are aliases of tokens this file already has, so they are defined here
+   * once rather than chased through eleven screens; the mapping is the one the stylesheet's own
+   * classes already use (.b-rose -> --danger, .ic.cyan -> --accent, .ic.indigo -> --primary,
+   * .ic.green -> --success). A custom property's value is substituted where it is USED, so an
+   * alias written here still picks up the per-theme value of the token it points at. */
+  --bad:var(--danger);--rose:var(--danger);--good:var(--success);--ok:var(--success);
+  --green:var(--success);--cyan:var(--accent);--indigo:var(--primary);
+  --muted:var(--text-muted);--line:var(--border);--f-display:var(--font-display);
 }
 html[data-theme="dark"]{
   --bg:#080a10;--bg-grad:radial-gradient(820px 520px at 88% -8%,rgba(138,123,255,.16),transparent 60%),radial-gradient(720px 520px at 6% 6%,rgba(46,230,201,.10),transparent 58%),radial-gradient(600px 460px at 70% 110%,rgba(255,93,143,.09),transparent 60%);
