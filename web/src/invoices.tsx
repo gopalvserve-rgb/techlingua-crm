@@ -144,7 +144,13 @@ export function InvoicesScreen() {
           sgst: (Number(r.sgst_minor) / 100).toFixed(2), igst: (Number(r.igst_minor) / 100).toFixed(2),
           total: (Number(r.total_minor) / 100).toFixed(2),
         })))} onRefresh={after} />}
-        cols={['Invoice #', 'Date', 'Buyer', 'Phone & Actions', 'Supply', 'Taxable', 'GST', 'Total', 'Branch', 'Status', 'Actions']}
+        // FB-2027-111 (client, 2 Jan 2027) - "there is no vertical column in this, there is no
+        // vertical column anywhere … supply, taxable, GST … all these are not vertical. So you
+        // can show the vertical column in this. Only then you will know which is the invoice of
+        // the vertical." The figure was already on every row (`vertical_name`, and the CSV export
+        // has always carried it) and the Vertical filter is already beside Branch - the one thing
+        // missing was the column itself, which is also what puts it in the Columns chooser.
+        cols={['Invoice #', 'Date', 'Buyer', 'Phone & Actions', 'Supply', 'Taxable', 'GST', 'Total', 'Branch', 'Vertical', 'Status', 'Actions']}
         empty="No invoices yet — raise a GST tax invoice from an enrolment."
         rows={rows.map((r): Cell[] => [
           { node: <b className="mono">{r.invoice_no || 'Draft'}</b> },
@@ -159,6 +165,8 @@ export function InvoicesScreen() {
           { mono: fmtINR(Number(r.cgst_minor) + Number(r.sgst_minor) + Number(r.igst_minor)) },
           { mono: fmtINR(r.total_minor) },
           r.branch_name,
+          // FB-2027-111 - beside its branch, because he reads them as one path (Branch > Vertical).
+          r.vertical_name || '—',
           statusCell(r.status),
           {
             node: <RowBtns items={[
